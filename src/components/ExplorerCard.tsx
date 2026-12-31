@@ -180,7 +180,7 @@ export function ExplorerCard({
       <CardContent className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-2">
           <Select value={usb.udid ?? undefined} onValueChange={usb.selectDevice}>
-            <SelectTrigger size="sm" className="min-w-0 flex-1">
+            <SelectTrigger size="sm" className="min-w-0 flex-1" disabled={usb.devices.length === 0}>
               <SelectValue placeholder="No device" />
             </SelectTrigger>
             <SelectContent>
