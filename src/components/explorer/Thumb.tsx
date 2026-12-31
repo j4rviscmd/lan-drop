@@ -14,6 +14,7 @@ const ICONS: Record<FileKind, typeof Folder> = {
   audio: Music,
   app: AppWindow,
   media: HardDrive,
+  library: Music,
 };
 
 // Fetch EXIF thumbnails only for tiles that scrolled into view.

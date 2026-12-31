@@ -1,5 +1,8 @@
+pub mod itunes;
+pub mod medialib;
 pub mod server;
 pub mod settings;
+pub mod sync;
 pub mod usb;
 
 use serde::Serialize;
@@ -47,10 +50,182 @@ fn set_upload_dir(
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     // Note: persist the path as chosen (not canonicalized) so config.json
     // stays human-readable; only the live state takes the canonical form.
-    settings::save(&data_dir, &settings::Settings { upload_dir: path })
-        .map_err(|e| format!("can't save settings: {e}"))?;
+    let mut cfg = current_settings(&app)?;
+    cfg.upload_dir = path;
+    settings::save(&data_dir, &cfg).map_err(|e| format!("can't save settings: {e}"))?;
     state.set_upload_dir(canonical.clone());
     Ok(server::display(&canonical))
+}
+
+fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+fn current_settings(app: &tauri::AppHandle) -> Result<settings::Settings, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    Ok(settings::load(
+        &data_dir(app)?,
+        home.join("Downloads").join("lan-drop"),
+    ))
+}
+
+fn persist_settings(app: &tauri::AppHandle, s: &settings::Settings) -> Result<(), String> {
+    settings::save(&data_dir(app)?, s).map_err(|e| format!("can't save settings: {e}"))
+}
+
+#[derive(Serialize)]
+struct ItunesSyncSettings {
+    library: Option<itunes::LibrarySummary>,
+    target: itunes::SyncTarget,
+}
+
+#[tauri::command]
+fn itunes_library(app: tauri::AppHandle) -> Result<ItunesSyncSettings, String> {
+    let s = current_settings(&app)?;
+    let library = match s.itunes_library_path {
+        Some(path) => Some(itunes::Library::load(&path)?.summary()),
+        None => None,
+    };
+    Ok(ItunesSyncSettings {
+        library,
+        target: s.sync_target,
+    })
+}
+
+#[tauri::command]
+fn set_itunes_library(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<itunes::LibrarySummary, String> {
+    let p = std::path::PathBuf::from(&path);
+    let lib = itunes::Library::load(&p)?;
+    let mut s = current_settings(&app)?;
+    s.itunes_library_path = Some(p);
+    persist_settings(&app, &s)?;
+    Ok(lib.summary())
+}
+
+#[tauri::command]
+fn set_sync_target(app: tauri::AppHandle, target: itunes::SyncTarget) -> Result<(), String> {
+    let mut s = current_settings(&app)?;
+    s.sync_target = target;
+    persist_settings(&app, &s)
+}
+
+#[tauri::command]
+async fn media_library(
+    app: tauri::AppHandle,
+    udid: String,
+) -> Result<medialib::MediaLibrary, String> {
+    let dir = data_dir(&app)?.join("device-library").join(&udid);
+    let mut afc = usb::afc_client(&udid).await?;
+    medialib::fetch(&mut afc, &dir).await?;
+    let conn = medialib::open(&dir)?;
+    medialib::list(&conn)
+}
+
+struct SyncState(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[tauri::command]
+async fn sync_run(
+    app: tauri::AppHandle,
+    udid: String,
+    skip: sync::SyncSkip,
+) -> Result<sync::RunSummary, String> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+
+    let s = current_settings(&app)?;
+    let path = s
+        .itunes_library_path
+        .ok_or_else(|| "no iTunes library selected".to_string())?;
+    let lib = itunes::Library::load(&path)?;
+    let data = data_dir(&app)?;
+    let dir = data.join("device-library").join(&udid);
+    let backup_root = data.join("sync").join(&udid).join("backup");
+    let manifest = sync::manifest_path(&data, &udid);
+    let free_bytes = usb::afc_client(&udid)
+        .await?
+        .get_device_info()
+        .await
+        .ok()
+        .map(|i| i.free_bytes as u64);
+    let version = usb::usb_device_info(udid.clone())
+        .await
+        .ok()
+        .map(|v| v.version);
+    let state = app.state::<SyncState>();
+    // Why: the cancel flag is shared across runs; clear it so a previous cancel
+    // does not abort this run.
+    state.0.store(false, Ordering::SeqCst);
+    let cancel = state.0.clone();
+    let handle = app.clone();
+    let on_progress = move |p: sync::Progress| {
+        let _ = handle.emit("sync-progress", &p);
+    };
+    sync::run(
+        &udid,
+        &lib,
+        &s.sync_target,
+        &skip,
+        version.as_deref(),
+        free_bytes,
+        &dir,
+        &backup_root,
+        &manifest,
+        &cancel,
+        &on_progress,
+    )
+    .await
+}
+
+#[tauri::command]
+fn sync_cancel(state: tauri::State<SyncState>) {
+    state.0.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn sync_restore(app: tauri::AppHandle, udid: String) -> Result<(), String> {
+    let data = data_dir(&app)?;
+    sync::restore(&udid, &sync::manifest_path(&data, &udid)).await
+}
+
+#[tauri::command]
+fn sync_last(app: tauri::AppHandle, udid: String) -> Result<Option<sync::LastSync>, String> {
+    let data = data_dir(&app)?;
+    Ok(sync::load_manifest(&sync::manifest_path(&data, &udid)).last_sync)
+}
+
+#[tauri::command]
+async fn sync_preview(
+    app: tauri::AppHandle,
+    udid: String,
+    target: itunes::SyncTarget,
+) -> Result<sync::Diff, String> {
+    let s = current_settings(&app)?;
+    let path = s
+        .itunes_library_path
+        .ok_or_else(|| "no iTunes library selected".to_string())?;
+    let lib = itunes::Library::load(&path)?;
+    let dir = data_dir(&app)?.join("device-library").join(&udid);
+    let mut afc = usb::afc_client(&udid).await?;
+    medialib::fetch(&mut afc, &dir).await?;
+    let conn = medialib::open(&dir)?;
+    let device = medialib::list(&conn)?;
+    let free_bytes = afc
+        .get_device_info()
+        .await
+        .ok()
+        .map(|i| i.free_bytes as u64);
+    let manifest = sync::load_manifest(&sync::manifest_path(&data_dir(&app)?, &udid));
+    let version = usb::usb_device_info(udid.clone())
+        .await
+        .ok()
+        .map(|v| v.version);
+    let mut diff = sync::plan(&lib, &target, &device.items, &manifest, version.as_deref());
+    diff.free_bytes = free_bytes;
+    diff.ios_version = version;
+    Ok(diff)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -102,6 +277,9 @@ pub fn run() {
             // set_upload_dir / server_info reach the live state from commands.
             app.manage(state.clone());
             app.manage(usb_events);
+            app.manage(SyncState(std::sync::Arc::new(
+                std::sync::atomic::AtomicBool::new(false),
+            )));
             let upload_dir_disp = server::display(&state.upload_dir());
             let upload_dir_real = server::real(&state.upload_dir());
             let loopback_router = server::router(state);
@@ -159,7 +337,16 @@ pub fn run() {
             usb::usb_apps,
             usb::usb_push,
             usb::usb_thumbnail,
-            usb::usb_delete
+            usb::usb_delete,
+            itunes_library,
+            set_itunes_library,
+            set_sync_target,
+            media_library,
+            sync_preview,
+            sync_run,
+            sync_cancel,
+            sync_restore,
+            sync_last
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

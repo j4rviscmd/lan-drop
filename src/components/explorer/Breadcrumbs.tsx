@@ -20,7 +20,19 @@ interface BreadcrumbsProps {
 /** iPhone / [scope] / …cwd segments. Links jump; the last segment is static. */
 export function Breadcrumbs({ scope, cwd, onNavigate }: BreadcrumbsProps) {
   const { t } = useTranslation();
-  const scopeName = scope?.type === "app" ? scope.name : t("common.media");
+  const scopeName =
+    scope?.type === "app"
+      ? scope.name
+      : scope?.type === "library"
+        ? t("library.title")
+        : t("common.media");
+  const labelOf = (seg: string) => {
+    if (scope?.type !== "library") return seg;
+    if (seg === "songs") return t("library.songs");
+    if (seg === "videos") return t("library.videos");
+    if (seg === "playlists") return t("library.playlists");
+    return seg;
+  };
 
   return (
     <Breadcrumb className="min-w-0">
@@ -57,11 +69,11 @@ export function Breadcrumbs({ scope, cwd, onNavigate }: BreadcrumbsProps) {
             <BreadcrumbSeparator />
             <BreadcrumbItem>
               {i + 1 === cwd.length ? (
-                <BreadcrumbPage>{seg}</BreadcrumbPage>
+                <BreadcrumbPage>{labelOf(seg)}</BreadcrumbPage>
               ) : (
                 <BreadcrumbLink asChild>
                   <button type="button" onClick={() => onNavigate(scope, cwd.slice(0, i + 1))}>
-                    {seg}
+                    {labelOf(seg)}
                   </button>
                 </BreadcrumbLink>
               )}

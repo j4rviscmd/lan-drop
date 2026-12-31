@@ -18,7 +18,8 @@ interface EntryRowProps {
   onOpen: (entry: UsbEntry) => void;
   onToggle: (entry: UsbEntry) => void;
   onPull: (entry: UsbEntry) => void;
-  onDelete: (entry: UsbEntry) => void;
+  onDelete?: (entry: UsbEntry) => void;
+  noFolderSelect?: boolean;
 }
 
 /** List row for one device entry. Folders open and tick; files tick for a
@@ -36,6 +37,7 @@ export const EntryRow = memo(function EntryRow({
   onToggle,
   onPull,
   onDelete,
+  noFolderSelect,
 }: EntryRowProps) {
   const { t } = useTranslation();
   if (!entry.is_dir) {
@@ -83,13 +85,15 @@ export const EntryRow = memo(function EntryRow({
           selected && "bg-accent/50",
         )}
       >
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={() => onToggle(entry)}
-          aria-label={t("entry.selectFolder", { name: entry.name })}
-          className="size-4 shrink-0 cursor-pointer accent-primary"
-        />
+        {noFolderSelect ? null : (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggle(entry)}
+            aria-label={t("entry.selectFolder", { name: entry.name })}
+            className="size-4 shrink-0 cursor-pointer accent-primary"
+          />
+        )}
         <button
           type="button"
           title={entry.name}

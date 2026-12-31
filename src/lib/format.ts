@@ -5,7 +5,16 @@ export function fmtSize(n: number): string {
   return `${n} B`;
 }
 
-export type FileKind = "dir" | "photo" | "image" | "video" | "audio" | "file" | "app" | "media";
+export type FileKind =
+  | "dir"
+  | "photo"
+  | "image"
+  | "video"
+  | "audio"
+  | "file"
+  | "app"
+  | "media"
+  | "library";
 
 // 'photo' = JPEG with a fetchable EXIF thumbnail; other images keep icons.
 const FILE_KINDS: Record<string, FileKind> = {

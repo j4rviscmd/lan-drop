@@ -25,7 +25,7 @@ use tauri::{Emitter, Manager};
 
 use crate::server;
 
-const LABEL: &str = "lan-drop";
+pub const LABEL: &str = "lan-drop";
 /// Chunk size for both directions; AFC packets carry it fine and it keeps
 /// progress events at a sensible rate.
 const CHUNK: usize = 1024 * 1024;
@@ -51,7 +51,7 @@ async fn mux() -> Result<UsbmuxdConnection, String> {
     })
 }
 
-async fn device(udid: &str) -> Result<(UsbmuxdDevice, UsbmuxdAddr), String> {
+pub async fn device(udid: &str) -> Result<(UsbmuxdDevice, UsbmuxdAddr), String> {
     let addr = mux_addr()?;
     let mut mux = addr.connect(0).await.map_err(es)?;
     let dev = mux
@@ -186,6 +186,8 @@ pub struct UsbEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_path: Option<String>,
 }
 
 #[tauri::command]
@@ -207,6 +209,7 @@ pub async fn usb_list(
                 is_dir: info.st_ifmt == "S_IFDIR",
                 size: info.size as u64,
                 name,
+                device_path: None,
             }),
             Err(_) => continue,
         }
@@ -219,7 +222,7 @@ pub async fn usb_list(
     Ok(out)
 }
 
-async fn afc_client(udid: &str) -> Result<AfcClient, String> {
+pub async fn afc_client(udid: &str) -> Result<AfcClient, String> {
     let (dev, addr) = device(udid).await?;
     let provider = dev.to_provider(addr, LABEL);
     AfcClient::connect(&provider).await.map_err(es)
@@ -371,8 +374,9 @@ pub async fn usb_pull(
     path: String,
     app: Option<String>,
     dest_dir: String,
+    save_as: Option<String>,
 ) -> Result<String, String> {
-    let name = path.rsplit('/').next().unwrap_or("file").to_string();
+    let name = save_name(&path, save_as);
     let mut afc = afc_client_for(&udid, app.as_deref()).await?;
     let info = afc.get_file_info(&path).await.map_err(es)?;
     let dest_dir = std::path::PathBuf::from(dest_dir);
@@ -392,6 +396,15 @@ pub async fn usb_pull(
         .await?;
     }
     Ok(server::display(&dest))
+}
+
+// Why: library items show a friendly `Artist - Title.ext` name that differs from
+// the device file name, so save under that name (sanitized like any other).
+fn save_name(path: &str, save_as: Option<String>) -> String {
+    match save_as {
+        Some(s) => server::sanitize_filename(&s),
+        None => path.rsplit('/').next().unwrap_or("file").to_string(),
+    }
 }
 
 /// Delete a file, or a directory with everything inside it, on the device.
@@ -646,6 +659,29 @@ fn b64_encode(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_name_prefers_save_as_and_sanitizes() {
+        assert_eq!(
+            save_name(
+                "/iTunes_Control/Music/F00/ABCD.m4a",
+                Some("Artist - Title.m4a".into())
+            ),
+            "Artist - Title.m4a"
+        );
+        assert_eq!(
+            save_name("/iTunes_Control/Music/F00/ABCD.m4a", None),
+            "ABCD.m4a"
+        );
+        assert_eq!(
+            save_name("/x", Some("bad:name?.m4a".into())),
+            server::sanitize_filename("bad:name?.m4a")
+        );
+        assert_ne!(
+            save_name("/x", Some("bad:name?.m4a".into())),
+            "bad:name?.m4a"
+        );
+    }
 
     /// Minimal JPEG: SOI + APP1(Exif, empty IFD0, IFD1 pointing at a tiny
     /// embedded thumb) + SOS + EOI, in either byte order.

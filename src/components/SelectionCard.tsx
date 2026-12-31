@@ -26,11 +26,17 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
   const { t } = useTranslation();
   /** Where a ticked item lives — "AppName/DCIM/100APPLE" style hint. */
   function locOf(it: SelectedEntry): string {
-    const root = it.scope.type === "app" ? it.scope.name : t("common.media");
+    const root =
+      it.scope.type === "app"
+        ? it.scope.name
+        : it.scope.type === "library"
+          ? t("library.title")
+          : t("common.media");
     return root + (it.cwd.length ? `/${it.cwd.join("/")}` : "");
   }
   // Files only — folder "size" from the listing is not a real byte total.
   const totalSize = [...selection.values()].reduce((n, it) => (it.is_dir ? n : n + it.size), 0);
+  const deletable = [...selection.values()].filter((it) => it.scope.type !== "library").length;
   return (
     // Why: at >=860px, Selected and Transfers split the left rail below Storage 1:1; the list scrolls internally.
     <Card className="min-[860px]:min-h-0 min-[860px]:flex-1">
@@ -52,9 +58,13 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent>
-              <DropdownMenuItem variant="destructive" onSelect={() => onDelete()}>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={deletable === 0}
+                onSelect={() => onDelete()}
+              >
                 <Trash2 />
-                {t("selection.deleteCount", { n: selection.size })}
+                {t("selection.deleteCount", { n: deletable })}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onClear()}>
                 <ListX />
@@ -74,7 +84,10 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
                 <File aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
               )}
               <span className="min-w-0 flex-1">
-                <span className="block truncate" title={pathOf(it.scope, it.cwd, it.name)}>
+                <span
+                  className="block truncate"
+                  title={it.device_path ?? pathOf(it.scope, it.cwd, it.name)}
+                >
                   {it.name}
                 </span>
                 <span className="block truncate text-xs leading-4 text-muted-foreground">

@@ -18,7 +18,8 @@ interface EntryTileProps {
   onOpen: (entry: UsbEntry) => void;
   onToggle: (entry: UsbEntry) => void;
   onPull: (entry: UsbEntry) => void;
-  onDelete: (entry: UsbEntry) => void;
+  onDelete?: (entry: UsbEntry) => void;
+  noFolderSelect?: boolean;
 }
 
 /** Grid tile for one device entry. Folders open and tick; files tick for a
@@ -36,6 +37,7 @@ export const EntryTile = memo(function EntryTile({
   onToggle,
   onPull,
   onDelete,
+  noFolderSelect,
 }: EntryTileProps) {
   const { t } = useTranslation();
   if (!entry.is_dir) {
@@ -103,13 +105,15 @@ export const EntryTile = memo(function EntryTile({
             <ChevronRight aria-hidden="true" className="size-3.5" />
           </span>
         </button>
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={() => onToggle(entry)}
-          aria-label={t("entry.selectFolder", { name: entry.name })}
-          className="absolute top-2 left-2 z-10 size-4 cursor-pointer accent-primary"
-        />
+        {noFolderSelect ? null : (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggle(entry)}
+            aria-label={t("entry.selectFolder", { name: entry.name })}
+            className="absolute top-2 left-2 z-10 size-4 cursor-pointer accent-primary"
+          />
+        )}
       </div>
     </EntryMenu>
   );

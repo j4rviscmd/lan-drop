@@ -25,7 +25,8 @@ interface VirtualEntryListProps {
   onOpen: (entry: UsbEntry) => void;
   onToggle: (entry: UsbEntry) => void;
   onPull: (entry: UsbEntry) => void;
-  onDelete: (entry: UsbEntry) => void;
+  onDelete?: (entry: UsbEntry) => void;
+  noFolderSelect?: boolean;
 }
 
 /**
@@ -56,6 +57,7 @@ export function VirtualEntryList({
   onToggle,
   onPull,
   onDelete,
+  noFolderSelect,
 }: VirtualEntryListProps) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -122,6 +124,7 @@ export function VirtualEntryList({
                     onToggle={onToggle}
                     onPull={onPull}
                     onDelete={onDelete}
+                    noFolderSelect={noFolderSelect}
                   />
                 ) : (
                   <EntryRow
@@ -136,6 +139,7 @@ export function VirtualEntryList({
                     onToggle={onToggle}
                     onPull={onPull}
                     onDelete={onDelete}
+                    noFolderSelect={noFolderSelect}
                   />
                 ),
               )}

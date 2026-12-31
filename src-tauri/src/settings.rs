@@ -4,11 +4,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
+use crate::itunes::SyncTarget;
+
+#[derive(Serialize, Deserialize, Default)]
 pub struct Settings {
     /// Upload destination as chosen (absolute, not canonicalized — the app
     /// canonicalizes on use so the file stays human-readable in a editor).
     pub upload_dir: PathBuf,
+    #[serde(default)]
+    pub itunes_library_path: Option<PathBuf>,
+    #[serde(default)]
+    pub sync_target: SyncTarget,
 }
 
 fn path(data_dir: &Path) -> PathBuf {
@@ -29,6 +35,8 @@ pub fn load(data_dir: &Path, default_upload_dir: PathBuf) -> Settings {
         });
     parsed.unwrap_or(Settings {
         upload_dir: default_upload_dir,
+        itunes_library_path: None,
+        sync_target: SyncTarget::default(),
     })
 }
 
@@ -50,6 +58,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let default = Settings {
             upload_dir: PathBuf::from("C:/default"),
+            itunes_library_path: None,
+            sync_target: SyncTarget::default(),
         };
 
         // missing file
@@ -69,6 +79,45 @@ mod tests {
             load(&dir, PathBuf::from("C:/other")).upload_dir,
             default.upload_dir
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn loads_old_config_without_sync_fields() {
+        let dir =
+            std::env::temp_dir().join(format!("lan-drop-settings-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), r#"{"upload_dir":"C:/uploads"}"#).unwrap();
+        let s = load(&dir, PathBuf::from("C:/default"));
+        assert_eq!(s.upload_dir, PathBuf::from("C:/uploads"));
+        assert_eq!(s.itunes_library_path, None);
+        assert_eq!(s.sync_target, SyncTarget::default());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn round_trips_sync_settings() {
+        let dir =
+            std::env::temp_dir().join(format!("lan-drop-settings-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings {
+            upload_dir: PathBuf::from("C:/uploads"),
+            itunes_library_path: Some(PathBuf::from("Z:/Music/iTunes/iTunes Library.xml")),
+            sync_target: SyncTarget {
+                songs: crate::itunes::KindTarget::Selected(crate::itunes::Selection {
+                    playlists: vec![crate::itunes::Pid(0xBBBBBBBBBBBBBBBB)],
+                    ..Default::default()
+                }),
+                videos: crate::itunes::KindTarget::All,
+            },
+        };
+        save(&dir, &s).unwrap();
+        let back = load(&dir, PathBuf::from("C:/default"));
+        assert_eq!(back.upload_dir, s.upload_dir);
+        assert_eq!(back.itunes_library_path, s.itunes_library_path);
+        assert_eq!(back.sync_target, s.sync_target);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
