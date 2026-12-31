@@ -283,11 +283,32 @@ pub async fn usb_apps(udid: String) -> Result<Vec<UsbApp>, String> {
     Ok(out)
 }
 
+// Note: serde_json::Value is untyped — these field names are the wire contract parsed by
+// src/lib/sse.ts (UploadProgress/UploadDone); `dir` must stay "in"|"out"
+// (TransferDirection in src/lib/types.ts).
+fn progress_payload(
+    path: &str,
+    root: &str,
+    dir: &str,
+    file: &str,
+    received: u64,
+    total: u64,
+) -> serde_json::Value {
+    serde_json::json!({ "file": file, "path": path, "root": root, "dir": dir, "received": received, "total": total })
+}
+
+// PC-initiated: the UI toasts the result itself, so the SSE consumer must
+// not add a second "Received" toast.
+fn done_payload(path: &str, root: &str, dir: &str, file: &str, size: u64) -> serde_json::Value {
+    serde_json::json!({ "file": file, "path": path, "root": root, "dir": dir, "size": size, "local": true })
+}
+
 /// Stream one device file into `dest`, emitting per-file progress events.
 async fn pull_file(
     afc: &mut AfcClient,
     events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
     path: &str,
+    root: &str,
     name: &str,
     total: u64,
     dest: &std::path::Path,
@@ -311,7 +332,7 @@ async fn pull_file(
             server::emit(
                 events,
                 "upload-progress",
-                serde_json::json!({ "file": name, "received": got, "total": total }),
+                progress_payload(path, root, "in", name, got, total),
             );
         }
     }
@@ -321,14 +342,7 @@ async fn pull_file(
     server::emit(
         events,
         "upload-done",
-        serde_json::json!({
-            "file": name,
-            "size": got,
-            "path": server::display(dest),
-            // PC-initiated pull: the UI toasts "Saved to …" itself, so the
-            // SSE consumer must not add a second "Received" toast.
-            "local": true,
-        }),
+        done_payload(path, root, "in", name, got),
     );
     Ok(())
 }
@@ -341,6 +355,7 @@ async fn pull_dir(
     events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
     path: &str,
     dest: &std::path::Path,
+    root: &str,
 ) -> Result<(), String> {
     tokio::fs::create_dir_all(dest).await.map_err(es)?;
     for name in afc.list_dir(path).await.map_err(es)? {
@@ -355,9 +370,9 @@ async fn pull_dir(
         if info.st_ifmt == "S_IFDIR" {
             // Why boxed: pull_dir recursing by value would need a future of
             // unbounded size; pinning breaks the cycle.
-            Box::pin(pull_dir(afc, events, &full, &local)).await?;
+            Box::pin(pull_dir(afc, events, &full, &local, root)).await?;
         } else {
-            pull_file(afc, events, &full, &name, info.size as u64, &local).await?;
+            pull_file(afc, events, &full, root, &name, info.size as u64, &local).await?;
         }
     }
     Ok(())
@@ -379,11 +394,12 @@ pub async fn usb_pull(
     let dest = server::unique_path(&dest_dir, &server::sanitize_filename(&name)).await;
 
     if info.st_ifmt == "S_IFDIR" {
-        pull_dir(&mut afc, events.inner(), &path, &dest).await?;
+        pull_dir(&mut afc, events.inner(), &path, &dest, &path).await?;
     } else {
         pull_file(
             &mut afc,
             events.inner(),
+            &path,
             &path,
             &name,
             info.size as u64,
@@ -413,6 +429,7 @@ async fn push_file(
     afc: &mut AfcClient,
     events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
     src: &std::path::Path,
+    root_src: &str,
     name: &str,
     target: &str,
     total: u64,
@@ -436,7 +453,7 @@ async fn push_file(
             server::emit(
                 events,
                 "upload-progress",
-                serde_json::json!({ "file": name, "received": sent, "total": total }),
+                progress_payload(&src.to_string_lossy(), root_src, "out", name, sent, total),
             );
         }
     }
@@ -444,14 +461,7 @@ async fn push_file(
     server::emit(
         events,
         "upload-done",
-        serde_json::json!({
-            "file": name,
-            "size": sent,
-            "path": target,
-            // PC-initiated push: the UI toasts "Sent …" itself, so the SSE
-            // consumer must not add a bogus "Received" toast.
-            "local": true,
-        }),
+        done_payload(&src.to_string_lossy(), root_src, "out", name, sent),
     );
     Ok(())
 }
@@ -464,6 +474,7 @@ async fn push_dir(
     src: &std::path::Path,
     afc_path: &str,
     rel: &str,
+    root_src: &str,
 ) -> Result<(), String> {
     let _ = afc.mk_dir(afc_path).await; // exists is fine
     let mut rd = tokio::fs::read_dir(src).await.map_err(es)?;
@@ -481,10 +492,16 @@ async fn push_dir(
         if entry.file_type().await.map_err(es)?.is_dir() {
             // Why boxed: push_dir recursing by value would need a future of
             // unbounded size; pinning breaks the cycle.
-            Box::pin(push_dir(afc, events, &child_src, &child_afc, &child_rel)).await?;
+            Box::pin(push_dir(
+                afc, events, &child_src, &child_afc, &child_rel, root_src,
+            ))
+            .await?;
         } else {
             let total = entry.metadata().await.map_err(es)?.len();
-            push_file(afc, events, &child_src, &child_rel, &child_afc, total).await?;
+            push_file(
+                afc, events, &child_src, root_src, &child_rel, &child_afc, total,
+            )
+            .await?;
         }
     }
     Ok(())
@@ -516,9 +533,9 @@ pub async fn usb_push(
     let src_path = std::path::Path::new(&src);
     let events = events.inner();
     if meta.is_dir() {
-        push_dir(&mut afc, events, src_path, &target, &name).await?;
+        push_dir(&mut afc, events, src_path, &target, &name, &src).await?;
     } else {
-        push_file(&mut afc, events, src_path, &name, &target, meta.len()).await?;
+        push_file(&mut afc, events, src_path, &src, &name, &target, meta.len()).await?;
     }
     Ok(())
 }
@@ -708,5 +725,17 @@ mod tests {
         assert_eq!(b64_encode(b"foo"), "Zm9v");
         assert_eq!(b64_encode(b"foob"), "Zm9vYg==");
         assert_eq!(b64_encode(&[0xfb, 0xff, 0xef]), "+//v");
+    }
+
+    #[test]
+    fn transfer_payloads_carry_row_identity() {
+        assert_eq!(
+            progress_payload("/DCIM/a.jpg", "/DCIM", "in", "a.jpg", 10, 20),
+            serde_json::json!({"file": "a.jpg", "path": "/DCIM/a.jpg", "root": "/DCIM", "dir": "in", "received": 10, "total": 20})
+        );
+        assert_eq!(
+            done_payload("C:\\x\\a.txt", "C:\\x\\a.txt", "out", "a.txt", 5),
+            serde_json::json!({"file": "a.txt", "path": "C:\\x\\a.txt", "root": "C:\\x\\a.txt", "dir": "out", "size": 5, "local": true})
+        );
     }
 }

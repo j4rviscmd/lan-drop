@@ -1,5 +1,13 @@
 import { subscribeUploads } from "@lib/sse";
-import type { Transfer, TransferDirection } from "@lib/types";
+import {
+  applyDone,
+  applyProgress,
+  type StartArgs,
+  settleTransfers,
+  startTransfer,
+  type TransferMap,
+} from "@lib/transfers";
+import type { Transfer } from "@lib/types";
 import i18next from "i18next";
 import {
   createContext,
@@ -12,10 +20,11 @@ import {
 } from "react";
 import { toast } from "react-toastify";
 
-interface TransfersApi {
+export interface TransfersApi {
   transfers: Transfer[];
   /** Create an optimistic row (pull/push start before any SSE data). */
-  track: (file: string, direction: TransferDirection) => void;
+  track: (args: StartArgs) => void;
+  settle: (root: string, status: "done" | "failed", error?: string) => void;
 }
 
 const TransfersContext = createContext<TransfersApi | null>(null);
@@ -27,52 +36,34 @@ export function TransfersProvider({
   loopbackPort: number;
   children: ReactNode;
 }) {
-  // Insertion-ordered map keyed by file name — mirrors the old DOM
+  // Insertion-ordered map keyed by transfer path — mirrors the old DOM
   // "prepend once, then update in place" behavior (newest first via reverse).
-  const [map, setMap] = useState<Map<string, Transfer>>(() => new Map());
+  const [map, setMap] = useState<TransferMap>(() => new Map());
 
-  const upsert = useCallback(
-    (file: string, direction: TransferDirection, patch: Partial<Transfer>) => {
-      setMap((prev) => {
-        const next = new Map(prev);
-        const cur = next.get(file) ?? {
-          file,
-          direction,
-          received: 0,
-          total: 0,
-          done: false,
-          size: 0,
-        };
-        next.set(file, { ...cur, ...patch });
-        return next;
-      });
-    },
+  const track = useCallback((args: StartArgs) => setMap((prev) => startTransfer(prev, args)), []);
+
+  const settle = useCallback(
+    (root: string, status: "done" | "failed", error?: string) =>
+      setMap((prev) => settleTransfers(prev, root, status, error)),
     [],
   );
 
-  const track = useCallback(
-    (file: string, direction: TransferDirection) => upsert(file, direction, {}),
-    [upsert],
-  );
-
-  // SSE: phone → PC uploads over the Wi-Fi/LAN browser path.
+  // SSE: transfer progress emitted by the Rust backend (USB pull/push).
   useEffect(() => {
     return subscribeUploads(loopbackPort, {
-      progress: (e) => upsert(e.file, "in", { received: e.received, total: e.total }),
+      progress: (e) => setMap((prev) => applyProgress(prev, e)),
       done: (e) => {
-        // Why: "done" can arrive without a final progress event — backfill
-        // total/received from the final size so the bar renders full (vanilla-JS parity).
-        upsert(e.file, "in", { done: true, size: e.size, total: e.size, received: e.size });
+        setMap((prev) => applyDone(prev, e));
         // USB pulls are PC-initiated — useUsbBrowser already toasts
         // "Saved to …", so skip the duplicate "Received" toast here.
         if (!e.local) toast.success(i18next.t("transfers.received", { file: e.file }));
       },
     });
-  }, [loopbackPort, upsert]);
+  }, [loopbackPort]);
 
   const transfers = useMemo(() => [...map.values()].reverse(), [map]);
 
-  const value = useMemo(() => ({ transfers, track }), [transfers, track]);
+  const value = useMemo(() => ({ transfers, track, settle }), [transfers, track, settle]);
 
   return <TransfersContext.Provider value={value}>{children}</TransfersContext.Provider>;
 }

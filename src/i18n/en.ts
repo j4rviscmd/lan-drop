@@ -30,6 +30,9 @@ export const en = {
     empty: "No transfers yet",
     fileProgress: "{{file}} progress",
     received: "Received {{file}}",
+    failed: "Failed",
+    retry: "Retry",
+    retryFile: "Retry {{file}}",
   },
   explorer: {
     title: "iPhone via USB cable",

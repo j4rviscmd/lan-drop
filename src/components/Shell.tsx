@@ -28,8 +28,8 @@ export function Shell({
   toastPosition: ToastPosition;
   onToastPositionChange: (position: ToastPosition) => void;
 }) {
-  const { track } = useTransfers();
-  const usb = useUsbBrowser(info.upload_dir, track);
+  const transfers = useTransfers();
+  const usb = useUsbBrowser(info.upload_dir, transfers);
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-[640px] flex-col p-5 pb-8 min-[860px]:h-dvh min-[860px]:max-w-none min-[860px]:overflow-hidden min-[860px]:pb-4">
