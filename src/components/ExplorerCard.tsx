@@ -195,6 +195,7 @@ export function ExplorerCard({
             variant="outline"
             size="sm"
             className="shrink-0"
+            disabled={usb.connecting}
             onClick={() => void usb.refresh()}
           >
             Refresh
@@ -329,7 +330,9 @@ export function ExplorerCard({
         ) : usb.udid && !usb.checking ? (
           <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center">
             <p className="text-[13px]">Unlock the iPhone, press Pair, then tap "Trust" on it.</p>
-            <Button onClick={() => void usb.pair()}>Pair</Button>
+            <Button disabled={usb.connecting} onClick={() => void usb.pair()}>
+              Pair
+            </Button>
             <p className="text-xs text-muted-foreground">
               Already trusted this PC in iTunes or the Apple Devices app? Press Refresh above.
             </p>
