@@ -5,6 +5,12 @@ export interface ServerInfo {
   /** Loopback plain-HTTP port for the desktop webview's EventSource. */
   loopback_port: number;
   upload_dir: string;
+  // Why: upload_dir must stay a real, path-usable value (fed back to
+  // set_upload_dir, used as USB Pull destDir) while UI text shows the
+  // ~-shortened home form.
+  // Note: display-only — never send upload_dir_display back as a path
+  // (contract: display()/real() doc comments in src-tauri/src/server.rs).
+  upload_dir_display: string;
 }
 
 export interface UsbDeviceEntry {

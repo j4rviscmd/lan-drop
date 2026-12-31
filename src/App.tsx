@@ -17,7 +17,7 @@ export default function App() {
       {info ? (
         <TransfersProvider loopbackPort={info.loopback_port}>
           {/* Why: refresh server_info so both the Storage card and USB Pull
-              (which reuse info.upload_dir as destDir) follow the new folder. */}
+              (which uses info.upload_dir as destDir) follow the new folder. */}
           <Shell
             info={info}
             onUploadDirChanged={refresh}
