@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.3.0](https://github.com/j4rviscmd/lan-drop/compare/v1.2.0...v1.3.0) (2026-12-31)
+
+
+### Features
+
+* add background transfer notifications and batch pull summary ([#92](https://github.com/j4rviscmd/lan-drop/issues/92)) ([1209d54](https://github.com/j4rviscmd/lan-drop/commit/1209d542c2900f0a45eeafee2f3d26884f3276e5))
+* add English and Japanese UI localization ([#85](https://github.com/j4rviscmd/lan-drop/issues/85)) ([965c8ea](https://github.com/j4rviscmd/lan-drop/commit/965c8ea6c4084632120e83bd59e7eb164a65fa39))
+* add iTunes sync for music and videos ([#95](https://github.com/j4rviscmd/lan-drop/issues/95)) ([ae78536](https://github.com/j4rviscmd/lan-drop/commit/ae78536555d82287119266d2a4c75199847ecd66))
+* add transfer cancellation ([#94](https://github.com/j4rviscmd/lan-drop/issues/94)) ([2b6e562](https://github.com/j4rviscmd/lan-drop/commit/2b6e5629934dda47312a4c40a82e6b9158bb9ccc))
+* add Windows taskbar progress for batch transfers ([#93](https://github.com/j4rviscmd/lan-drop/issues/93)) ([2f91e8e](https://github.com/j4rviscmd/lan-drop/commit/2f91e8e5357b54a37743bbc01358fb654cc6ad6c))
+* migrate toasts to react-toastify and add toast position setting ([#77](https://github.com/j4rviscmd/lan-drop/issues/77)) ([7b78f08](https://github.com/j4rviscmd/lan-drop/commit/7b78f085b5ea1b9c27925e3d62ae691f6215ca52))
+* shorten home folder in upload path display ([#84](https://github.com/j4rviscmd/lan-drop/issues/84)) ([d57a08f](https://github.com/j4rviscmd/lan-drop/commit/d57a08f822e6afc2078a303762db748db507a299))
+* show failed transfers with retry and add frontend tests ([#91](https://github.com/j4rviscmd/lan-drop/issues/91)) ([dd35705](https://github.com/j4rviscmd/lan-drop/commit/dd357057804cf6c9151c0810ade5b34ec3035455))
+
+
+### Bug Fixes
+
+* **deps:** update rust crate parking_lot to 0.13 ([#57](https://github.com/j4rviscmd/lan-drop/issues/57)) ([ebc71d6](https://github.com/j4rviscmd/lan-drop/commit/ebc71d6847d622beb3e0cb7538b98b8346f69bec))
+* **deps:** update rust crate tower-http to 0.7 ([#61](https://github.com/j4rviscmd/lan-drop/issues/61)) ([1bdab6e](https://github.com/j4rviscmd/lan-drop/commit/1bdab6e4d21723646ef71e8865173b596cf4e4a8))
+* disable device selector when no devices are available ([#82](https://github.com/j4rviscmd/lan-drop/issues/82)) ([6d3305f](https://github.com/j4rviscmd/lan-drop/commit/6d3305f920be9f2b9177f2cfd7466bbc3fac1bd1))
+* disable Refresh and Pair while a USB connection attempt is in flight ([#81](https://github.com/j4rviscmd/lan-drop/issues/81)) ([8c58fa7](https://github.com/j4rviscmd/lan-drop/commit/8c58fa77c5f787b8f945e2fa00328b88e6493114))
+* move USB Pair button into the unpaired empty state ([92f1626](https://github.com/j4rviscmd/lan-drop/commit/92f1626f540013c7c1b248cb34a7f8b610c0b5a7))
+
 ## [1.2.0](https://github.com/j4rviscmd/lan-drop/compare/v1.1.0...v1.2.0) (2026-09-29)
 
 
