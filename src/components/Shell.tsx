@@ -1,6 +1,7 @@
 import { useTransfers } from "@hooks/useTransfers";
 import { useUsbBrowser } from "@hooks/useUsbBrowser";
 import type { ServerInfo } from "@lib/types";
+import type { ToastPosition } from "react-toastify";
 
 import { ExplorerCard } from "./ExplorerCard";
 import { SelectionCard } from "./SelectionCard";
@@ -18,9 +19,13 @@ import { TransfersCard } from "./TransfersCard";
 export function Shell({
   info,
   onUploadDirChanged,
+  toastPosition,
+  onToastPositionChange,
 }: {
   info: ServerInfo;
   onUploadDirChanged: () => void;
+  toastPosition: ToastPosition;
+  onToastPositionChange: (position: ToastPosition) => void;
 }) {
   const { track } = useTransfers();
   const usb = useUsbBrowser(info.upload_dir, track);
@@ -45,7 +50,11 @@ export function Shell({
           ) : null}
           <TransfersCard />
         </div>
-        <ExplorerCard usb={usb} />
+        <ExplorerCard
+          usb={usb}
+          toastPosition={toastPosition}
+          onToastPositionChange={onToastPositionChange}
+        />
       </div>
     </div>
   );
