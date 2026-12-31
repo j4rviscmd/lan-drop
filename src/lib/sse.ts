@@ -1,14 +1,22 @@
+import type { TransferDirection } from "./types";
+
 export interface UploadProgress {
   file: string;
+  path: string;
+  root: string;
+  // Why: folder children materialize from SSE events alone (no track() call), so
+  // the direction must travel with the event (src/lib/transfers.ts rowOf).
+  dir: TransferDirection;
   total: number;
   received: number;
 }
 
 export interface UploadDone {
   file: string;
+  path: string;
+  root: string;
+  dir: TransferDirection;
   size: number;
-  /** Set for PC-initiated USB pulls — the pull UI already reports completion. */
-  local?: boolean;
 }
 
 /** Subscribe to the loopback SSE transfer stream; returns a cleanup function. */

@@ -2,7 +2,9 @@
 //! webview. USB pull/push reports progress through `emit` on the same
 //! broadcast channel the SSE endpoint streams.
 
-use std::{convert::Infallible, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap, convert::Infallible, path::PathBuf, sync::atomic::AtomicBool, sync::Arc,
+};
 
 use axum::{
     extract::State,
@@ -31,6 +33,7 @@ pub struct AppState {
     /// at runtime by `set_upload_dir`. RwLock, not a plain field: the state
     /// outlives every command and USB pull that reads it.
     pub upload_dir: parking_lot::RwLock<PathBuf>,
+    cancels: parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 pub fn new_state(
@@ -41,6 +44,7 @@ pub fn new_state(
     Ok(Arc::new(AppState {
         events,
         upload_dir: parking_lot::RwLock::new(upload_dir.canonicalize()?),
+        cancels: parking_lot::Mutex::new(HashMap::new()),
     }))
 }
 
@@ -52,6 +56,28 @@ impl AppState {
 
     pub fn set_upload_dir(&self, dir: PathBuf) {
         *self.upload_dir.write() = dir;
+    }
+
+    pub fn register_cancel(&self, key: &str) -> Arc<AtomicBool> {
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancels.lock().insert(key.to_owned(), token.clone());
+        token
+    }
+
+    pub fn cancel(&self, key: &str) {
+        if let Some(token) = self.cancels.lock().get(key) {
+            token.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn unregister_cancel(&self, key: &str, token: &Arc<AtomicBool>) {
+        let mut cancels = self.cancels.lock();
+        // Why: a retry can re-register the same key before the previous task
+        // unwinds, so only remove the token this task registered
+        // (cancel_registry_flags_only_registered_transfers in this file).
+        if cancels.get(key).is_some_and(|t| Arc::ptr_eq(t, token)) {
+            cancels.remove(key);
+        }
     }
 }
 
@@ -190,6 +216,27 @@ mod tests {
         assert_eq!(sanitize_filename("trailing... "), "trailing");
         assert_eq!(sanitize_filename(""), "file");
         assert_eq!(sanitize_filename("dir/"), "file");
+    }
+
+    #[test]
+    fn cancel_registry_flags_only_registered_transfers() {
+        let (events, _keep) = broadcast::channel(4);
+        let dir = std::env::temp_dir().join(format!("lan-drop-cancel-{}", std::process::id()));
+        let state = new_state(events, dir.clone()).unwrap();
+        let token = state.register_cancel("/a.jpg");
+        state.cancel("/a.jpg");
+        assert!(token.load(std::sync::atomic::Ordering::Relaxed));
+        let second = state.register_cancel("/a.jpg");
+        state.unregister_cancel("/a.jpg", &token);
+        state.cancel("/a.jpg");
+        assert!(second.load(std::sync::atomic::Ordering::Relaxed));
+        state.unregister_cancel("/a.jpg", &second);
+        assert!(state.cancels.lock().is_empty());
+        state.cancel("/missing");
+        let fresh = state.register_cancel("/a.jpg");
+        assert!(!fresh.load(std::sync::atomic::Ordering::Relaxed));
+        drop(state);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

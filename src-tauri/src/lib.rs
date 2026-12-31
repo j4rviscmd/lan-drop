@@ -231,6 +231,7 @@ async fn sync_preview(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // Debug-only registration of the MCP bridge (see the desktop
             // target dep in Cargo.toml): lets AI tools drive and inspect the
@@ -336,6 +337,7 @@ pub fn run() {
             usb::usb_pull,
             usb::usb_apps,
             usb::usb_push,
+            usb::usb_cancel,
             usb::usb_thumbnail,
             usb::usb_delete,
             itunes_library,

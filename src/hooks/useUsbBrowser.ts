@@ -1,11 +1,12 @@
+import type { TransfersApi } from "@hooks/useTransfers";
 import { api } from "@lib/api";
+import { notifyIfUnfocused } from "@lib/notify";
 import type {
   MediaItem,
   MediaLibrary,
   Scope,
   SelectedEntry,
   StartPath,
-  TransferDirection,
   UsbApp,
   UsbDeviceEntry,
   UsbEntry,
@@ -219,10 +220,8 @@ export interface UsbBrowser {
  * `ud` is passed explicitly through every action so a device switch can
  * browse with the new udid before React commits the state update.
  */
-export function useUsbBrowser(
-  uploadDir: string,
-  track: (file: string, direction: TransferDirection) => void,
-): UsbBrowser {
+export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBrowser {
+  const { track, settle, beginBatch, endBatch } = transfers;
   const [devices, setDevices] = useState<UsbDeviceEntry[]>([]);
   const [udid, setUdid] = useState<string | null>(null);
   const [paired, setPaired] = useState(false);
@@ -477,45 +476,94 @@ export function useUsbBrowser(
 
   const fullPath = useCallback((name: string) => pathOf(scope, cwd, name), [scope, cwd]);
 
-  /** Pull one basket item to the PC — single save and bulk pull share this. */
-  const pullItem = useCallback(
-    async (it: SelectedEntry): Promise<boolean> => {
-      if (!udid) return false;
-      setStatus({ key: "usb.pulling", params: { name: it.name } });
-      track(it.name, "in");
+  const pullPath = useCallback(
+    async (
+      req: { path: string; app: string | null; name: string; saveAs?: string | null },
+      quiet = false,
+      batch?: number,
+    ): Promise<"ok" | "failed" | "cancelled"> => {
+      if (!udid) return "failed";
+      // Why: bulk pull passes quiet to suppress per-file toasts/notifications; one summary covers the batch (DESIGN.md, Transfers).
+      if (!quiet) setStatus({ key: "usb.pulling", params: { name: req.name } });
+      track({
+        path: req.path,
+        file: req.name,
+        direction: "in",
+        retry: () => void pullPathRef.current(req),
+        cancel: () => void api.usbCancel(req.path),
+        batch,
+      });
       try {
-        const dest = await api.usbPull(
-          udid,
-          it.device_path ?? pathOf(it.scope, it.cwd, it.name),
-          it.scope.type === "app" ? it.scope.id : null,
-          uploadDir,
-          it.scope.type === "library" ? it.name : null,
-        );
-        setStatus({ key: "usb.savedTo", params: { dest } });
-        toast.success(i18next.t("usb.savedTo", { dest }));
-        return true;
+        const dest = await api.usbPull(udid, req.path, req.app, uploadDir, req.saveAs ?? null);
+        settle(req.path, "done");
+        if (!quiet) {
+          const msg = i18next.t("usb.savedTo", { dest });
+          setStatus({ key: "usb.savedTo", params: { dest } });
+          toast.success(msg);
+          void notifyIfUnfocused(msg);
+        }
+        return "ok";
       } catch (e) {
         const error = String(e);
-        setStatus({ key: "usb.pullFailed", params: { error } });
-        toast.error(i18next.t("usb.pullFailed", { error }));
-        return false;
+        // Why: Rust returns exactly usb::CANCELLED ("cancelled") for a user stop
+        // (src-tauri/src/usb.rs); treat it as deliberate — an info toast, no OS
+        // notification — rather than a failure (DESIGN.md, Transfers).
+        if (error === "cancelled") {
+          setStatus(null);
+          settle(req.path, "cancelled");
+          if (!quiet) toast.info(i18next.t("transfers.cancelled"));
+          return "cancelled";
+        }
+        settle(req.path, "failed", error);
+        if (!quiet) {
+          const msg = i18next.t("usb.pullFailed", { error });
+          setStatus({ key: "usb.pullFailed", params: { error } });
+          toast.error(msg);
+          void notifyIfUnfocused(msg);
+        }
+        return "failed";
       }
     },
-    [udid, uploadDir, track],
+    [udid, uploadDir, track, settle],
+  );
+  // Note: retry closures live in transfer state (src/lib/transfers.ts) and must not
+  // capture a stale pullPath/pushTo; the ref always points at the latest callback
+  // (same pattern for pushToRef below).
+  const pullPathRef = useRef(pullPath);
+  useEffect(() => {
+    pullPathRef.current = pullPath;
+  }, [pullPath]);
+
+  /** Pull one basket item to the PC — single save and bulk pull share this. */
+  const pullItem = useCallback(
+    (it: SelectedEntry, quiet = false, batch?: number): Promise<"ok" | "failed" | "cancelled"> =>
+      pullPath(
+        {
+          path: it.device_path ?? pathOf(it.scope, it.cwd, it.name),
+          app: it.scope.type === "app" ? it.scope.id : null,
+          name: it.name,
+          saveAs: it.scope.type === "library" ? it.name : null,
+        },
+        quiet,
+        batch,
+      ),
+    [pullPath],
   );
 
   const pull = useCallback(
     async (en: UsbEntry): Promise<boolean> => {
       if (!scope) return false;
       if (scope.type === "library" && en.is_dir) return false;
-      return pullItem({
-        scope,
-        cwd,
-        name: en.name,
-        is_dir: en.is_dir,
-        size: en.size,
-        device_path: en.device_path,
-      });
+      return (
+        (await pullItem({
+          scope,
+          cwd,
+          name: en.name,
+          is_dir: en.is_dir,
+          size: en.size,
+          device_path: en.device_path,
+        })) === "ok"
+      );
     },
     [scope, cwd, pullItem],
   );
@@ -597,18 +645,37 @@ export function useUsbBrowser(
     if (!udid) return;
     const items = [...selected.values()];
     if (items.length === 0) return;
+    // Why: folder contents are only known once usb_pull walks them at pull time, so a selection containing folders passes totalBytes null and the taskbar falls back to item counts (DESIGN.md, Transfers).
+    const allFiles = items.every((it) => !it.is_dir);
+    const totalBytes = allFiles ? items.reduce((n, it) => n + it.size, 0) : null;
+    const batch = beginBatch({ totalBytes, totalItems: items.length });
     let ok = 0;
-    for (const it of items) {
-      if (await pullItem(it)) {
-        ok++;
-        removeSelected(selKey(it.scope, it.cwd, it.name));
+    let cancelled = false;
+    try {
+      for (const it of items) {
+        const outcome = await pullItem(it, true, batch);
+        // Why: Cancel stops the whole batch pull; remaining entries stay ticked
+        // for a retry.
+        if (outcome === "cancelled") {
+          cancelled = true;
+          break;
+        }
+        if (outcome === "ok") {
+          ok++;
+          removeSelected(selKey(it.scope, it.cwd, it.name));
+        }
       }
+    } finally {
+      endBatch();
     }
-    setStatus({
-      key: "usb.pulledCount",
-      params: { ok, total: items.length, dest: uploadDir },
-    });
-  }, [udid, selected, pullItem, removeSelected, uploadDir]);
+    const params = { ok, total: items.length, dest: uploadDir };
+    const msg = i18next.t("usb.pulledCount", params);
+    setStatus({ key: "usb.pulledCount", params });
+    if (cancelled) toast.info(msg);
+    else if (ok === items.length) toast.success(msg);
+    else toast.error(msg);
+    void notifyIfUnfocused(msg);
+  }, [udid, selected, pullItem, removeSelected, uploadDir, beginBatch, endBatch]);
 
   /** Native-confirm, delete on the device, then reload the listing. */
   const deleteEntry = useCallback(
@@ -671,19 +738,32 @@ export function useUsbBrowser(
     }
   }, [udid, selected, scope, cwd, navigate, removeSelected]);
 
-  const pushPath = useCallback(
-    async (src: string) => {
-      if (!udid || scope?.type === "library") return;
-      setStatus({ key: "usb.sending", params: { src } });
-      track(src.split(/[\\/]/).pop() ?? src, "out");
+  const pushTo = useCallback(
+    async (req: {
+      src: string;
+      afcDir: string;
+      app: string | null;
+      appName: string | null;
+    }): Promise<void> => {
+      if (!udid) return;
+      setStatus({ key: "usb.sending", params: { src: req.src } });
+      track({
+        path: req.src,
+        file: req.src.split(/[\\/]/).pop() ?? req.src,
+        direction: "out",
+        retry: () => void pushToRef.current(req),
+        cancel: () => void api.usbCancel(req.src),
+      });
       try {
-        const inApp = scope?.type === "app";
-        await api.usbPush(udid, src, inApp ? "/Documents" : "/lan-drop", inApp ? scope.id : null);
-        const sent: UsbStatus = inApp
-          ? { key: "usb.sentIntoApp", params: { name: scope.name } }
+        await api.usbPush(udid, req.src, req.afcDir, req.app);
+        settle(req.src, "done");
+        const sent: UsbStatus = req.appName
+          ? { key: "usb.sentIntoApp", params: { name: req.appName } }
           : { key: "usb.sentMedia" };
+        const msg = statusText(sent);
         setStatus(sent);
-        toast.success(statusText(sent));
+        toast.success(msg);
+        void notifyIfUnfocused(msg);
         // Why: the grid shows a stale listing otherwise — the pushed file
         // only reappeared after a reconnect (checkPaired re-lists). Refresh
         // only the drop-time folder, and only while it is still the
@@ -694,11 +774,38 @@ export function useUsbBrowser(
         }
       } catch (e) {
         const error = String(e);
+        if (error === "cancelled") {
+          setStatus(null);
+          settle(req.src, "cancelled");
+          toast.info(i18next.t("transfers.cancelled"));
+          return;
+        }
+        settle(req.src, "failed", error);
+        const msg = i18next.t("usb.pushFailed", { error });
         setStatus({ key: "usb.pushFailed", params: { error } });
-        toast.error(i18next.t("usb.pushFailed", { error }));
+        toast.error(msg);
+        void notifyIfUnfocused(msg);
       }
     },
-    [udid, scope, cwd, browse, track],
+    [udid, scope, cwd, browse, track, settle],
+  );
+  const pushToRef = useRef(pushTo);
+  useEffect(() => {
+    pushToRef.current = pushTo;
+  }, [pushTo]);
+
+  const pushPath = useCallback(
+    (src: string): Promise<void> => {
+      if (scope?.type === "library") return Promise.resolve();
+      const inApp = scope?.type === "app";
+      return pushTo({
+        src,
+        afcDir: inApp ? "/Documents" : "/lan-drop",
+        app: inApp ? scope.id : null,
+        appName: inApp ? scope.name : null,
+      });
+    },
+    [scope, pushTo],
   );
 
   const pickAndPush = useCallback(async () => {

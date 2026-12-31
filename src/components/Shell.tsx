@@ -43,8 +43,8 @@ export function Shell({
   onToastPositionChange: (position: ToastPosition) => void;
 }) {
   const { t } = useTranslation();
-  const { track } = useTransfers();
-  const usb = useUsbBrowser(info.upload_dir, track);
+  const transfers = useTransfers();
+  const usb = useUsbBrowser(info.upload_dir, transfers);
   const [tab, setTabState] = useState<Tab>(readTab);
   const setTab = (next: Tab) => {
     setTabState(next);

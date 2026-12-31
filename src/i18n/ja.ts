@@ -89,7 +89,12 @@ export const ja: typeof en = {
     title: "転送",
     empty: "転送はまだありません",
     fileProgress: "{{file}}の進捗",
-    received: "{{file}}を受信しました",
+    failed: "失敗",
+    retry: "再試行",
+    retryFile: "{{file}}を再試行",
+    cancel: "中止",
+    cancelled: "中止しました",
+    cancelFile: "{{file}}を中止",
   },
   explorer: {
     title: "USB接続のデバイス",
