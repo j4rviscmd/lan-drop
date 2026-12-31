@@ -356,3 +356,69 @@ describe("taskbarProgress", () => {
     expect(taskbarState(map)).toEqual({ status: "normal", progress: 50 });
   });
 });
+
+describe("cancellation", () => {
+  it("marks the root cancelled", () => {
+    let map = startTransfer(new Map(), { path: "/a.jpg", file: "a.jpg", direction: "in" });
+    map = settleTransfers(map, "/a.jpg", "cancelled");
+    expect(map.get("/a.jpg")?.status).toBe("cancelled");
+  });
+  it("ignores late events for a cancelled root", () => {
+    let map = startTransfer(new Map(), { path: "/d", file: "d", direction: "in" });
+    map = settleTransfers(map, "/d", "cancelled");
+    const after = applyProgress(map, ev("/d/a.txt", "/d"));
+    expect(after.has("/d/a.txt")).toBe(false);
+    expect(after.get("/d")?.status).toBe("cancelled");
+  });
+  it("clears the taskbar when the latest transfer was cancelled", () => {
+    let map = startTransfer(new Map(), { path: "/a.jpg", file: "a.jpg", direction: "in" });
+    map = applyProgress(map, ev("/a.jpg", "/a.jpg", { received: 40, total: 100 }));
+    map = settleTransfers(map, "/a.jpg", "cancelled");
+    expect(taskbarProgress([...map.values()].reverse(), null)).toEqual({ status: "none" });
+  });
+  it("restarts a cancelled row", () => {
+    let map = startTransfer(new Map(), { path: "/a.jpg", file: "a.jpg", direction: "in" });
+    map = settleTransfers(map, "/a.jpg", "cancelled");
+    map = startTransfer(map, { path: "/a.jpg", file: "a.jpg", direction: "in" });
+    expect(map.get("/a.jpg")?.status).toBe("active");
+  });
+  it("carries the cancel callback and resets it on retry", () => {
+    const first = () => {};
+    const second = () => {};
+    let map = startTransfer(new Map(), {
+      path: "/a.jpg",
+      file: "a.jpg",
+      direction: "in",
+      cancel: first,
+    });
+    expect(map.get("/a.jpg")?.cancel).toBe(first);
+    map = settleTransfers(map, "/a.jpg", "cancelled");
+    map = startTransfer(map, { path: "/a.jpg", file: "a.jpg", direction: "in", cancel: second });
+    expect(map.get("/a.jpg")?.cancel).toBe(second);
+    map = startTransfer(map, { path: "/a.jpg", file: "a.jpg", direction: "in" });
+    expect(map.get("/a.jpg")?.cancel).toBeUndefined();
+  });
+  it("ignores done events for a cancelled root", () => {
+    let map = startTransfer(new Map(), { path: "/d", file: "d", direction: "in" });
+    map = settleTransfers(map, "/d", "cancelled");
+    const after = applyDone(map, done("/d/a.txt", "/d"));
+    expect(after.has("/d/a.txt")).toBe(false);
+    expect(after.get("/d")?.status).toBe("cancelled");
+  });
+  it("cancels only active rows of the root", () => {
+    let map = startTransfer(new Map(), { path: "/d", file: "d", direction: "in" });
+    map = applyDone(map, done("/d/a.txt", "/d"));
+    map = applyProgress(map, ev("/d/b.txt", "/d"));
+    map = settleTransfers(map, "/d", "cancelled");
+    expect(map.get("/d/a.txt")?.status).toBe("done");
+    expect(map.get("/d/b.txt")).toMatchObject({ status: "cancelled", error: undefined });
+    expect(map.get("/d")).toMatchObject({ status: "cancelled", error: undefined });
+  });
+  it("keeps rows of other roots active", () => {
+    let map = startTransfer(new Map(), { path: "/a", file: "a", direction: "in" });
+    map = startTransfer(map, { path: "/b", file: "b", direction: "in" });
+    map = settleTransfers(map, "/a", "cancelled");
+    expect(map.get("/a")?.status).toBe("cancelled");
+    expect(map.get("/b")?.status).toBe("active");
+  });
+});

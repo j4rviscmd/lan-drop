@@ -30,6 +30,18 @@ const LABEL: &str = "lan-drop";
 /// progress events at a sensible rate.
 const CHUNK: usize = 1024 * 1024;
 
+/// Error text returned by `usb_pull`/`usb_push` when `usb_cancel` stopped them.
+pub const CANCELLED: &str = "cancelled";
+
+fn is_cancelled(token: &std::sync::atomic::AtomicBool) -> bool {
+    token.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+struct CopyCtx<'a> {
+    events: &'a tokio::sync::broadcast::Sender<server::TransferEvent>,
+    token: &'a std::sync::atomic::AtomicBool,
+}
+
 fn es(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -304,7 +316,7 @@ fn done_payload(path: &str, root: &str, dir: &str, file: &str, size: u64) -> ser
 /// Stream one device file into `dest`, emitting per-file progress events.
 async fn pull_file(
     afc: &mut AfcClient,
-    events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
+    ctx: &CopyCtx<'_>,
     path: &str,
     root: &str,
     name: &str,
@@ -318,6 +330,15 @@ async fn pull_file(
     let mut got: u64 = 0;
     let mut last_emit: u64 = 0;
     while got < total {
+        if is_cancelled(ctx.token) {
+            // Why: drop the local write handle before removing — Windows refuses
+            // to delete a file still open for writing, leaving the partial behind
+            // (DESIGN.md, Transfers).
+            drop(out);
+            let _ = tokio::fs::remove_file(dest).await;
+            let _ = fd.close().await;
+            return Err(CANCELLED.to_string());
+        }
         let want = CHUNK.min((total - got) as usize);
         let chunk = fd.read_n(want).await.map_err(es)?;
         if chunk.is_empty() {
@@ -328,7 +349,7 @@ async fn pull_file(
         if got - last_emit >= server::PROGRESS_CHUNK {
             last_emit = got;
             server::emit(
-                events,
+                ctx.events,
                 "upload-progress",
                 progress_payload(path, root, "in", name, got, total),
             );
@@ -338,7 +359,7 @@ async fn pull_file(
     drop(out);
     fd.close().await.map_err(es)?;
     server::emit(
-        events,
+        ctx.events,
         "upload-done",
         done_payload(path, root, "in", name, got),
     );
@@ -350,7 +371,7 @@ async fn pull_file(
 /// Each file reports its own progress.
 async fn pull_dir(
     afc: &mut AfcClient,
-    events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
+    ctx: &CopyCtx<'_>,
     path: &str,
     dest: &std::path::Path,
     root: &str,
@@ -360,6 +381,9 @@ async fn pull_dir(
         if name == "." || name == ".." {
             continue;
         }
+        if is_cancelled(ctx.token) {
+            return Err(CANCELLED.to_string());
+        }
         let full = format!("{}/{}", path.trim_end_matches('/'), name);
         let info = afc.get_file_info(&full).await.map_err(es)?;
         // Distinct device names can sanitize to the same local name
@@ -368,9 +392,9 @@ async fn pull_dir(
         if info.st_ifmt == "S_IFDIR" {
             // Why boxed: pull_dir recursing by value would need a future of
             // unbounded size; pinning breaks the cycle.
-            Box::pin(pull_dir(afc, events, &full, &local, root)).await?;
+            Box::pin(pull_dir(afc, ctx, &full, &local, root)).await?;
         } else {
-            pull_file(afc, events, &full, root, &name, info.size as u64, &local).await?;
+            pull_file(afc, ctx, &full, root, &name, info.size as u64, &local).await?;
         }
     }
     Ok(())
@@ -380,32 +404,34 @@ async fn pull_dir(
 #[tauri::command]
 pub async fn usb_pull(
     events: tauri::State<'_, tokio::sync::broadcast::Sender<server::TransferEvent>>,
+    state: tauri::State<'_, std::sync::Arc<server::AppState>>,
     udid: String,
     path: String,
     app: Option<String>,
     dest_dir: String,
 ) -> Result<String, String> {
-    let name = path.rsplit('/').next().unwrap_or("file").to_string();
-    let mut afc = afc_client_for(&udid, app.as_deref()).await?;
-    let info = afc.get_file_info(&path).await.map_err(es)?;
-    let dest_dir = std::path::PathBuf::from(dest_dir);
-    let dest = server::unique_path(&dest_dir, &server::sanitize_filename(&name)).await;
+    let token = state.register_cancel(&path);
+    let result: Result<String, String> = async {
+        let name = path.rsplit('/').next().unwrap_or("file").to_string();
+        let mut afc = afc_client_for(&udid, app.as_deref()).await?;
+        let info = afc.get_file_info(&path).await.map_err(es)?;
+        let dest_dir = std::path::PathBuf::from(dest_dir);
+        let dest = server::unique_path(&dest_dir, &server::sanitize_filename(&name)).await;
 
-    if info.st_ifmt == "S_IFDIR" {
-        pull_dir(&mut afc, events.inner(), &path, &dest, &path).await?;
-    } else {
-        pull_file(
-            &mut afc,
-            events.inner(),
-            &path,
-            &path,
-            &name,
-            info.size as u64,
-            &dest,
-        )
-        .await?;
+        let ctx = CopyCtx {
+            events: events.inner(),
+            token: &token,
+        };
+        if info.st_ifmt == "S_IFDIR" {
+            pull_dir(&mut afc, &ctx, &path, &dest, &path).await?;
+        } else {
+            pull_file(&mut afc, &ctx, &path, &path, &name, info.size as u64, &dest).await?;
+        }
+        Ok(server::display(&dest))
     }
-    Ok(server::display(&dest))
+    .await;
+    state.unregister_cancel(&path, &token);
+    result
 }
 
 /// Delete a file, or a directory with everything inside it, on the device.
@@ -425,7 +451,7 @@ pub async fn usb_delete(udid: String, path: String, app: Option<String>) -> Resu
 /// progress events.
 async fn push_file(
     afc: &mut AfcClient,
-    events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
+    ctx: &CopyCtx<'_>,
     src: &std::path::Path,
     root_src: &str,
     name: &str,
@@ -440,6 +466,11 @@ async fn push_file(
     let mut sent: u64 = 0;
     let mut last_emit: u64 = 0;
     loop {
+        if is_cancelled(ctx.token) {
+            let _ = fd.close().await;
+            let _ = afc.remove(target).await;
+            return Err(CANCELLED.to_string());
+        }
         let n = file.read(&mut buf).await.map_err(es)?;
         if n == 0 {
             break;
@@ -449,7 +480,7 @@ async fn push_file(
         if sent - last_emit >= server::PROGRESS_CHUNK {
             last_emit = sent;
             server::emit(
-                events,
+                ctx.events,
                 "upload-progress",
                 progress_payload(&src.to_string_lossy(), root_src, "out", name, sent, total),
             );
@@ -457,7 +488,7 @@ async fn push_file(
     }
     fd.close().await.map_err(es)?;
     server::emit(
-        events,
+        ctx.events,
         "upload-done",
         done_payload(&src.to_string_lossy(), root_src, "out", name, sent),
     );
@@ -468,7 +499,7 @@ async fn push_file(
 /// Each file reports its own progress under "dir/file" relative names.
 async fn push_dir(
     afc: &mut AfcClient,
-    events: &tokio::sync::broadcast::Sender<server::TransferEvent>,
+    ctx: &CopyCtx<'_>,
     src: &std::path::Path,
     afc_path: &str,
     rel: &str,
@@ -477,6 +508,9 @@ async fn push_dir(
     let _ = afc.mk_dir(afc_path).await; // exists is fine
     let mut rd = tokio::fs::read_dir(src).await.map_err(es)?;
     while let Some(entry) = rd.next_entry().await.map_err(es)? {
+        if is_cancelled(ctx.token) {
+            return Err(CANCELLED.to_string());
+        }
         let name = entry.file_name().to_string_lossy().into_owned();
         // Distinct local names can sanitize to the same device name
         // (a:b vs a?b → a_b); the second copy overwrites the first.
@@ -491,13 +525,13 @@ async fn push_dir(
             // Why boxed: push_dir recursing by value would need a future of
             // unbounded size; pinning breaks the cycle.
             Box::pin(push_dir(
-                afc, events, &child_src, &child_afc, &child_rel, root_src,
+                afc, ctx, &child_src, &child_afc, &child_rel, root_src,
             ))
             .await?;
         } else {
             let total = entry.metadata().await.map_err(es)?.len();
             push_file(
-                afc, events, &child_src, root_src, &child_rel, &child_afc, total,
+                afc, ctx, &child_src, root_src, &child_rel, &child_afc, total,
             )
             .await?;
         }
@@ -511,31 +545,47 @@ async fn push_dir(
 #[tauri::command]
 pub async fn usb_push(
     events: tauri::State<'_, tokio::sync::broadcast::Sender<server::TransferEvent>>,
+    state: tauri::State<'_, std::sync::Arc<server::AppState>>,
     udid: String,
     src: String,
     afc_dir: String,
     app: Option<String>,
 ) -> Result<(), String> {
-    let meta = tokio::fs::metadata(&src).await.map_err(es)?;
-    let name = server::sanitize_filename(
-        std::path::Path::new(&src)
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .as_deref()
-            .unwrap_or("file"),
-    );
+    let token = state.register_cancel(&src);
+    let result: Result<(), String> = async {
+        let meta = tokio::fs::metadata(&src).await.map_err(es)?;
+        let name = server::sanitize_filename(
+            std::path::Path::new(&src)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .as_deref()
+                .unwrap_or("file"),
+        );
 
-    let mut afc = afc_client_for(&udid, app.as_deref()).await?;
-    let _ = afc.mk_dir(&afc_dir).await; // exists is fine
-    let target = format!("{}/{}", afc_dir.trim_end_matches('/'), name);
-    let src_path = std::path::Path::new(&src);
-    let events = events.inner();
-    if meta.is_dir() {
-        push_dir(&mut afc, events, src_path, &target, &name, &src).await?;
-    } else {
-        push_file(&mut afc, events, src_path, &src, &name, &target, meta.len()).await?;
+        let mut afc = afc_client_for(&udid, app.as_deref()).await?;
+        let _ = afc.mk_dir(&afc_dir).await; // exists is fine
+        let target = format!("{}/{}", afc_dir.trim_end_matches('/'), name);
+        let src_path = std::path::Path::new(&src);
+        let ctx = CopyCtx {
+            events: events.inner(),
+            token: &token,
+        };
+        if meta.is_dir() {
+            push_dir(&mut afc, &ctx, src_path, &target, &name, &src).await?;
+        } else {
+            push_file(&mut afc, &ctx, src_path, &src, &name, &target, meta.len()).await?;
+        }
+        Ok(())
     }
-    Ok(())
+    .await;
+    state.unregister_cancel(&src, &token);
+    result
+}
+
+/// Stop the in-flight transfer registered under `key` (a pull path or a push source).
+#[tauri::command]
+pub fn usb_cancel(key: String, state: tauri::State<'_, std::sync::Arc<server::AppState>>) {
+    state.cancel(&key);
 }
 
 /// How much of a file's head to read when looking for an EXIF thumbnail.

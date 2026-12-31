@@ -32,6 +32,7 @@ export const api = {
   /** Deletes a file, or a directory with everything inside it. */
   usbDelete: (udid: string, path: string, app: string | null) =>
     invoke<void>("usb_delete", { udid, path, app }),
+  usbCancel: (key: string) => invoke<void>("usb_cancel", { key }),
 
   /** Native file picker; returns the absolute path or null when cancelled. */
   pickFile: async (): Promise<string | null> => {
