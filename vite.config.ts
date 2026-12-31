@@ -26,7 +26,9 @@ export default defineConfig(async () => ({
   clearScreen: false,
   // 2. Tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 5173,
+    // Why: 16173 instead of Vite's default 5173 to avoid port clashes with other Vite apps using the default; also chosen outside Windows reserved-port ranges and away from Tauri template ports (1420)
+    // Note: must stay in sync with devUrl in src-tauri/tauri.conf.json; strictPort:true keeps Vite from silently moving to another port when 16173 is taken
+    port: 16173,
     strictPort: true,
     host: host || false,
     hmr: host
