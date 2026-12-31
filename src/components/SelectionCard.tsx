@@ -10,12 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@ui/dropdown-menu";
 import { File, Folder, ListX, MoreHorizontal, Trash2, X } from "lucide-react";
-
-/** Where a ticked item lives — "AppName/DCIM/100APPLE" style hint. */
-function locOf(it: SelectedEntry): string {
-  const root = it.scope.type === "app" ? it.scope.name : "Media";
-  return root + (it.cwd.length ? `/${it.cwd.join("/")}` : "");
-}
+import { useTranslation } from "react-i18next";
 
 interface SelectionCardProps {
   selection: ReadonlyMap<string, SelectedEntry>;
@@ -28,6 +23,12 @@ interface SelectionCardProps {
  *  bulk Pull/Delete targets visible instead of a bare "1/n" counter.
  *  Rendered only while something is ticked. */
 export function SelectionCard({ selection, onRemove, onClear, onDelete }: SelectionCardProps) {
+  const { t } = useTranslation();
+  /** Where a ticked item lives — "AppName/DCIM/100APPLE" style hint. */
+  function locOf(it: SelectedEntry): string {
+    const root = it.scope.type === "app" ? it.scope.name : t("common.media");
+    return root + (it.cwd.length ? `/${it.cwd.join("/")}` : "");
+  }
   // Files only — folder "size" from the listing is not a real byte total.
   const totalSize = [...selection.values()].reduce((n, it) => (it.is_dir ? n : n + it.size), 0);
   return (
@@ -35,7 +36,7 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
     <Card className="min-[860px]:min-h-0 min-[860px]:flex-1">
       <CardHeader>
         <CardTitle className="text-[13px] tracking-[0.06em] text-muted-foreground uppercase">
-          Selected <span className="tabular-nums">· {selection.size}</span>
+          {t("selection.title")} <span className="tabular-nums">· {selection.size}</span>
           {totalSize > 0 ? <span className="tabular-nums">· {fmtSize(totalSize)}</span> : null}
         </CardTitle>
         <CardAction>
@@ -44,7 +45,7 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Selected items actions"
+                aria-label={t("selection.actions")}
                 className="text-muted-foreground"
               >
                 <MoreHorizontal className="size-4" />
@@ -53,11 +54,11 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
             <DropdownMenuContent>
               <DropdownMenuItem variant="destructive" onSelect={() => onDelete()}>
                 <Trash2 />
-                Delete {selection.size} from device…
+                {t("selection.deleteCount", { n: selection.size })}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onClear()}>
                 <ListX />
-                Clear list
+                {t("selection.clear")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -87,7 +88,7 @@ export function SelectionCard({ selection, onRemove, onClear, onDelete }: Select
               ) : null}
               <button
                 type="button"
-                aria-label={`Remove ${it.name} from selection`}
+                aria-label={t("selection.remove", { name: it.name })}
                 onClick={() => onRemove(key)}
                 className="shrink-0 cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
               >

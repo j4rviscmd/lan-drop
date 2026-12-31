@@ -36,6 +36,9 @@ jobs:
       - name: Lint and format check (biome)
         run: npm run lint
 
+      - name: Check i18n catalogs
+        run: npm run check:i18n
+
       - name: Typecheck and build frontend
         run: npm run build
 

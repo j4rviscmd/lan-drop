@@ -19,6 +19,7 @@ Windows ⇄ iPhone file transfer app built with Tauri 2.0. The PC pairs with an 
 - Explorer: initial view = installed apps; media partition behind a tile. Grid/list toggle, search filter, breadcrumbs, EXIF thumbnails, per-folder selection counter, right-click context menu (save / copy name / delete; folders add open + download).
 - Selection basket: ticks survive navigation and span folders — `ReadonlyMap` keyed by `[scopeId, cwd, name]` with folder identity compared component-wise (string-prefix matching on JSONized keys cross-matches subfolders). The left-rail "Selected" card shows the targets; bulk pull/delete; losing the device clears it.
 - Startup path: "Use current folder" in the explorer settings dialog persists the launch default (localStorage `usb-start-path`, shape-validated on read); navigation after pairing falls back missing folder → scope root → app grid.
+- Localization: UI text goes through i18next/react-i18next with typed `en`/`ja` catalogs in `src/i18n/`; the default follows the OS/webview language (`ja` → Japanese, otherwise English), the header switch overrides it and persists to localStorage (`lang`), and live status messages re-render in the new language.
 
 ## Tech stack
 
