@@ -36,7 +36,9 @@ export function StorageCard({
         <div className="flex items-center justify-between gap-3 text-[13px]">
           <span className="text-muted-foreground">Uploads arrive in</span>
           <span className="flex min-w-0 items-center justify-end gap-1.5">
-            <code className="text-xs [overflow-wrap:anywhere] text-right">{info.upload_dir}</code>
+            <code className="text-xs [overflow-wrap:anywhere] text-right">
+              {info.upload_dir_display}
+            </code>
             <Button
               variant="outline"
               size="sm"
