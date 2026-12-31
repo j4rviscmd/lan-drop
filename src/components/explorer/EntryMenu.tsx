@@ -5,7 +5,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@ui/context-menu";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 
 interface EntryMenuProps {
   entry: UsbEntry;

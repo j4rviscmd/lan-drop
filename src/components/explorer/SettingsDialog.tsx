@@ -1,3 +1,4 @@
+import { TOAST_POSITIONS } from "@hooks/useToastPosition";
 import type { StartPath } from "@lib/types";
 import { Button } from "@ui/button";
 import {
@@ -9,7 +10,9 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/select";
 import { Settings2 } from "lucide-react";
+import type { ToastPosition } from "react-toastify";
 
 /** Human-readable form of a saved launch location ("VLC · Documents / Movies"). */
 // Note: app scopes always display under "Documents" — VendDocuments roots the
@@ -21,17 +24,26 @@ function formatStartPath(sp: StartPath | null): string {
   return sp.cwd.length ? `${base} / ${sp.cwd.join(" / ")}` : base;
 }
 
+function positionLabel(p: ToastPosition): string {
+  const [vertical, horizontal] = p.split("-");
+  return `${vertical[0].toUpperCase()}${vertical.slice(1)} ${horizontal}`;
+}
+
 export function SettingsDialog({
   startPath,
   canRegisterCurrent,
   onSave,
   onClear,
+  toastPosition,
+  onToastPositionChange,
 }: {
   startPath: StartPath | null;
   /** False while the explorer sits on the app grid — there is nothing to register. */
   canRegisterCurrent: boolean;
   onSave: () => void;
   onClear: () => void;
+  toastPosition: ToastPosition;
+  onToastPositionChange: (position: ToastPosition) => void;
 }) {
   return (
     <Dialog>
@@ -49,7 +61,7 @@ export function SettingsDialog({
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>How the iPhone explorer behaves on launch.</DialogDescription>
+          <DialogDescription>How the explorer and notifications behave.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium">Startup folder</span>
@@ -65,6 +77,24 @@ export function SettingsDialog({
               Browse into an app or the media partition first to register it.
             </p>
           ) : null}
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium">Toast position</span>
+          <Select
+            value={toastPosition}
+            onValueChange={(v) => onToastPositionChange(v as ToastPosition)}
+          >
+            <SelectTrigger size="sm" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {TOAST_POSITIONS.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {positionLabel(p)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <DialogFooter>
           {startPath ? (
