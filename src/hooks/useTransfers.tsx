@@ -33,7 +33,7 @@ export interface TransfersApi {
   transfers: Transfer[];
   /** Create an optimistic row (pull/push start before any SSE data). */
   track: (args: StartArgs) => void;
-  settle: (root: string, status: "done" | "failed", error?: string) => void;
+  settle: (root: string, status: "done" | "failed" | "cancelled", error?: string) => void;
   beginBatch: (b: Omit<Batch, "id">) => number;
   endBatch: () => void;
 }
@@ -54,7 +54,7 @@ export function TransfersProvider({
   const track = useCallback((args: StartArgs) => setMap((prev) => startTransfer(prev, args)), []);
 
   const settle = useCallback(
-    (root: string, status: "done" | "failed", error?: string) =>
+    (root: string, status: "done" | "failed" | "cancelled", error?: string) =>
       setMap((prev) => settleTransfers(prev, root, status, error)),
     [],
   );

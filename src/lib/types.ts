@@ -57,7 +57,7 @@ export interface SelectedEntry {
 /** in = arriving on the PC (upload / pull); out = leaving the PC (push). */
 export type TransferDirection = "in" | "out";
 
-export type TransferStatus = "active" | "done" | "failed";
+export type TransferStatus = "active" | "done" | "failed" | "cancelled";
 
 export interface Transfer {
   // Note: row key — the device path for pulls, the local source path for pushes (DESIGN.md "Transfers").
@@ -72,5 +72,6 @@ export interface Transfer {
   size: number;
   error?: string;
   retry?: () => void;
+  cancel?: () => void;
   batch?: number;
 }

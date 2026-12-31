@@ -8,6 +8,7 @@ export interface StartArgs {
   file: string;
   direction: TransferDirection;
   retry?: () => void;
+  cancel?: () => void;
   batch?: number;
 }
 
@@ -29,6 +30,7 @@ export function startTransfer(map: TransferMap, args: StartArgs): TransferMap {
     total: 0,
     size: 0,
     retry: args.retry,
+    cancel: args.cancel,
     batch: args.batch,
   });
   return next;
@@ -55,10 +57,11 @@ function rowOf(map: TransferMap, e: TransferEvent): Transfer {
 }
 
 // Why: SSE delivery can trail the command result, so late events for an already
-// failed root must not resurrect its rows — it stays failed until retried
+// failed or cancelled root must not resurrect its rows — it stays that way until retried
 // (transfers.test.ts "ignores events for a failed root").
 export function applyProgress(map: TransferMap, e: UploadProgress): TransferMap {
-  if (map.get(e.root)?.status === "failed") return map;
+  const settled = map.get(e.root)?.status;
+  if (settled === "failed" || settled === "cancelled") return map;
   const next = new Map(map);
   next.set(e.path, {
     ...rowOf(map, e),
@@ -71,7 +74,8 @@ export function applyProgress(map: TransferMap, e: UploadProgress): TransferMap 
 }
 
 export function applyDone(map: TransferMap, e: UploadDone): TransferMap {
-  if (map.get(e.root)?.status === "failed") return map;
+  const settled = map.get(e.root)?.status;
+  if (settled === "failed" || settled === "cancelled") return map;
   const next = new Map(map);
   // Why: "done" can arrive without a final progress event — backfill
   // total/received from the final size so the bar renders full (vanilla-JS parity).
@@ -89,7 +93,7 @@ export function applyDone(map: TransferMap, e: UploadDone): TransferMap {
 export function settleTransfers(
   map: TransferMap,
   root: string,
-  status: "done" | "failed",
+  status: "done" | "failed" | "cancelled",
   error?: string,
 ): TransferMap {
   const next = new Map(map);

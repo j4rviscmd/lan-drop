@@ -414,8 +414,8 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
       req: { path: string; app: string | null; name: string },
       quiet = false,
       batch?: number,
-    ): Promise<boolean> => {
-      if (!udid) return false;
+    ): Promise<"ok" | "failed" | "cancelled"> => {
+      if (!udid) return "failed";
       // Why: bulk pull passes quiet to suppress per-file toasts/notifications; one summary covers the batch (DESIGN.md, Transfers).
       if (!quiet) setStatus({ key: "usb.pulling", params: { name: req.name } });
       track({
@@ -423,6 +423,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         file: req.name,
         direction: "in",
         retry: () => void pullPathRef.current(req),
+        cancel: () => void api.usbCancel(req.path),
         batch,
       });
       try {
@@ -434,9 +435,18 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
           toast.success(msg);
           void notifyIfUnfocused(msg);
         }
-        return true;
+        return "ok";
       } catch (e) {
         const error = String(e);
+        // Why: Rust returns exactly usb::CANCELLED ("cancelled") for a user stop
+        // (src-tauri/src/usb.rs); treat it as deliberate — an info toast, no OS
+        // notification — rather than a failure (DESIGN.md, Transfers).
+        if (error === "cancelled") {
+          setStatus(null);
+          settle(req.path, "cancelled");
+          if (!quiet) toast.info(i18next.t("transfers.cancelled"));
+          return "cancelled";
+        }
         settle(req.path, "failed", error);
         if (!quiet) {
           const msg = i18next.t("usb.pullFailed", { error });
@@ -444,7 +454,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
           toast.error(msg);
           void notifyIfUnfocused(msg);
         }
-        return false;
+        return "failed";
       }
     },
     [udid, uploadDir, track, settle],
@@ -459,7 +469,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
 
   /** Pull one basket item to the PC — single save and bulk pull share this. */
   const pullItem = useCallback(
-    (it: SelectedEntry, quiet = false, batch?: number): Promise<boolean> =>
+    (it: SelectedEntry, quiet = false, batch?: number): Promise<"ok" | "failed" | "cancelled"> =>
       pullPath(
         {
           path: pathOf(it.scope, it.cwd, it.name),
@@ -475,7 +485,9 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
   const pull = useCallback(
     async (en: UsbEntry): Promise<boolean> => {
       if (!scope) return false;
-      return pullItem({ scope, cwd, name: en.name, is_dir: en.is_dir, size: en.size });
+      return (
+        (await pullItem({ scope, cwd, name: en.name, is_dir: en.is_dir, size: en.size })) === "ok"
+      );
     },
     [scope, cwd, pullItem],
   );
@@ -544,9 +556,17 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     const totalBytes = allFiles ? items.reduce((n, it) => n + it.size, 0) : null;
     const batch = beginBatch({ totalBytes, totalItems: items.length });
     let ok = 0;
+    let cancelled = false;
     try {
       for (const it of items) {
-        if (await pullItem(it, true, batch)) {
+        const outcome = await pullItem(it, true, batch);
+        // Why: Cancel stops the whole batch pull; remaining entries stay ticked
+        // for a retry.
+        if (outcome === "cancelled") {
+          cancelled = true;
+          break;
+        }
+        if (outcome === "ok") {
           ok++;
           removeSelected(selKey(it.scope, it.cwd, it.name));
         }
@@ -557,7 +577,8 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     const params = { ok, total: items.length, dest: uploadDir };
     const msg = i18next.t("usb.pulledCount", params);
     setStatus({ key: "usb.pulledCount", params });
-    if (ok === items.length) toast.success(msg);
+    if (cancelled) toast.info(msg);
+    else if (ok === items.length) toast.success(msg);
     else toast.error(msg);
     void notifyIfUnfocused(msg);
   }, [udid, selected, pullItem, removeSelected, uploadDir, beginBatch, endBatch]);
@@ -637,6 +658,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         file: req.src.split(/[\\/]/).pop() ?? req.src,
         direction: "out",
         retry: () => void pushToRef.current(req),
+        cancel: () => void api.usbCancel(req.src),
       });
       try {
         await api.usbPush(udid, req.src, req.afcDir, req.app);
@@ -658,6 +680,12 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         }
       } catch (e) {
         const error = String(e);
+        if (error === "cancelled") {
+          setStatus(null);
+          settle(req.src, "cancelled");
+          toast.info(i18next.t("transfers.cancelled"));
+          return;
+        }
         settle(req.src, "failed", error);
         const msg = i18next.t("usb.pushFailed", { error });
         setStatus({ key: "usb.pushFailed", params: { error } });

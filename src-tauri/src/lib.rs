@@ -159,6 +159,7 @@ pub fn run() {
             usb::usb_pull,
             usb::usb_apps,
             usb::usb_push,
+            usb::usb_cancel,
             usb::usb_thumbnail,
             usb::usb_delete
         ])

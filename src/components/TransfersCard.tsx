@@ -47,15 +47,18 @@ export function TransfersCard() {
               const Icon = tr.direction === "in" ? ArrowDownToLine : ArrowUpFromLine;
               const done = tr.status === "done";
               const failed = tr.status === "failed";
+              const cancelled = tr.status === "cancelled";
               const size = rootBytes.get(tr.path) ?? tr.size;
               // Why: retry restarts the whole root transfer (track/settle act on the root
               // path); child rows can inherit a stale retry closure from an earlier
               // standalone pull (rowOf spreads cur in src/lib/transfers.ts), so only
               // root rows offer Retry.
               const retry = tr.path === tr.root ? tr.retry : undefined;
+              const cancel = tr.path === tr.root && tr.status === "active" ? tr.cancel : undefined;
               let label: string;
               if (done) label = fmtSize(size);
               else if (failed) label = t("transfers.failed");
+              else if (cancelled) label = t("transfers.cancelled");
               else if (tr.total) label = `${pct}%`;
               else label = "…";
               return (
@@ -79,7 +82,18 @@ export function TransfersCard() {
                       >
                         {label}
                       </span>
-                      {failed && retry ? (
+                      {cancel ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2 text-xs"
+                          onClick={cancel}
+                          aria-label={t("transfers.cancelFile", { file: tr.file })}
+                        >
+                          {t("transfers.cancel")}
+                        </Button>
+                      ) : null}
+                      {(failed || cancelled) && retry ? (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -99,6 +113,7 @@ export function TransfersCard() {
                       // Why: green "done" bar — parity with the vanilla #4aba8c.
                       done && "[&_[data-slot=progress-indicator]]:bg-emerald-600",
                       failed && "[&_[data-slot=progress-indicator]]:bg-destructive",
+                      cancelled && "[&_[data-slot=progress-indicator]]:bg-muted-foreground",
                     )}
                     aria-label={t("transfers.fileProgress", { file: tr.file })}
                   />

@@ -32,6 +32,9 @@ export const en = {
     failed: "Failed",
     retry: "Retry",
     retryFile: "Retry {{file}}",
+    cancel: "Cancel",
+    cancelled: "Cancelled",
+    cancelFile: "Cancel {{file}}",
   },
   explorer: {
     title: "iPhone via USB cable",
