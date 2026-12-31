@@ -297,10 +297,8 @@ fn progress_payload(
     serde_json::json!({ "file": file, "path": path, "root": root, "dir": dir, "received": received, "total": total })
 }
 
-// PC-initiated: the UI toasts the result itself, so the SSE consumer must
-// not add a second "Received" toast.
 fn done_payload(path: &str, root: &str, dir: &str, file: &str, size: u64) -> serde_json::Value {
-    serde_json::json!({ "file": file, "path": path, "root": root, "dir": dir, "size": size, "local": true })
+    serde_json::json!({ "file": file, "path": path, "root": root, "dir": dir, "size": size })
 }
 
 /// Stream one device file into `dest`, emitting per-file progress events.
@@ -735,7 +733,7 @@ mod tests {
         );
         assert_eq!(
             done_payload("C:\\x\\a.txt", "C:\\x\\a.txt", "out", "a.txt", 5),
-            serde_json::json!({"file": "a.txt", "path": "C:\\x\\a.txt", "root": "C:\\x\\a.txt", "dir": "out", "size": 5, "local": true})
+            serde_json::json!({"file": "a.txt", "path": "C:\\x\\a.txt", "root": "C:\\x\\a.txt", "dir": "out", "size": 5})
         );
     }
 }

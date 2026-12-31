@@ -105,7 +105,6 @@ describe("applyDone", () => {
       root: "/x",
       dir: "in",
       size: 42,
-      local: true,
     });
     expect(map.get("/x/a.jpg")).toMatchObject({
       status: "done",
