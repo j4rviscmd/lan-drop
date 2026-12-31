@@ -94,12 +94,24 @@ async fn log_requests(req: axum::extract::Request, next: axum::middleware::Next)
     resp
 }
 
-/// Canonical paths carry the Windows verbatim `\\?\` prefix; strip it for
-/// anything shown to users. Internal code must keep the canonical form.
-pub fn display(path: &std::path::Path) -> String {
+/// Canonical paths carry the Windows verbatim `\\?\` prefix; strip it so the
+/// result still works as a real path. Internal code must keep the canonical form.
+pub fn real(path: &std::path::Path) -> String {
     path.to_string_lossy()
         .trim_start_matches(r#"\\?\"#)
         .to_owned()
+}
+
+/// `real`, with the user's home folder shortened to `~` — for text the user
+/// only reads; never pass the result back in as a path.
+pub fn display(path: &std::path::Path) -> String {
+    let plain = real(path);
+    match std::env::home_dir().and_then(|home| std::path::Path::new(&plain).strip_prefix(home).ok())
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => plain,
+    }
 }
 
 async fn events(
@@ -178,5 +190,24 @@ mod tests {
         assert_eq!(sanitize_filename("trailing... "), "trailing");
         assert_eq!(sanitize_filename(""), "file");
         assert_eq!(sanitize_filename("dir/"), "file");
+    }
+
+    #[test]
+    fn display_shortens_home_and_real_keeps_path() {
+        let sep = std::path::MAIN_SEPARATOR;
+        let home = std::env::home_dir().expect("home dir");
+        assert_eq!(real(&home), home.display().to_string());
+        assert_eq!(real(std::path::Path::new(r#"\\?\C:\x"#)), r"C:\x");
+        assert_eq!(display(&home), "~");
+        assert_eq!(display(&home.join("Downloads")), format!("~{sep}Downloads"));
+        let sibling = PathBuf::from(format!("{}x", home.display()));
+        assert_eq!(display(&sibling), sibling.display().to_string());
+        let verbatim = PathBuf::from(format!(r#"\\?\{}"#, home.display()));
+        assert_eq!(display(&verbatim), "~");
+        assert_eq!(
+            display(&verbatim.join("Downloads")),
+            format!("~{sep}Downloads")
+        );
+        assert_eq!(display(std::path::Path::new(r#"\\?\D:\x"#)), r"D:\x");
     }
 }

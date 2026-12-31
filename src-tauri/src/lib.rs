@@ -14,6 +14,7 @@ struct ServerInfo {
     /// Loopback plain-HTTP port for the desktop webview's EventSource.
     loopback_port: u16,
     upload_dir: String,
+    upload_dir_display: String,
 }
 
 #[tauri::command]
@@ -23,7 +24,9 @@ fn server_info(
 ) -> ServerInfo {
     let mut info = info.inner().clone();
     // Live value: set_upload_dir swaps the folder at runtime.
-    info.upload_dir = server::display(&state.upload_dir());
+    let dir = state.upload_dir();
+    info.upload_dir = server::real(&dir);
+    info.upload_dir_display = server::display(&dir);
     info
 }
 
@@ -100,6 +103,7 @@ pub fn run() {
             app.manage(state.clone());
             app.manage(usb_events);
             let upload_dir_disp = server::display(&state.upload_dir());
+            let upload_dir_real = server::real(&state.upload_dir());
             let loopback_router = server::router(state);
 
             // Plain-HTTP loopback listener serving SSE transfer progress to
@@ -133,7 +137,8 @@ pub fn run() {
             }
             app.manage(ServerInfo {
                 loopback_port,
-                upload_dir: upload_dir_disp,
+                upload_dir: upload_dir_real,
+                upload_dir_display: upload_dir_disp,
             });
             Ok(())
         })
