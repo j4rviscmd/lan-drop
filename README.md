@@ -34,7 +34,7 @@ npm run tauri dev
 
 ### CI
 
-CI (`.github/workflows/ci.yml`) runs lint, the i18n catalog check, frontend unit tests (Vitest), frontend build, `cargo clippy -D warnings`, and `cargo test` on `windows-latest`.
+CI (`.github/workflows/ci.yml`) runs five parallel jobs: `frontend` (lint, frontend unit tests, i18n catalog check, build), `lint` (`cargo fmt --check` + `cargo clippy -D warnings`), `test` (`cargo test`), `gitleaks` (full-history secret scan), and `audit` (`npm audit` + `cargo audit`). `.github/workflows/pr-title.yml` separately validates PR titles as Conventional Commits (squash-merged titles become release-please changelog entries).
 
 ## Releases
 

@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "lint": "biome lint --error-on-warnings .",
+    "lint": "biome ci --error-on-warnings .",
     "check:i18n": "node scripts/check-i18n.mjs",
     "test": "vitest run",
     "format": "biome format --write .",
