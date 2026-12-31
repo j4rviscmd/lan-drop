@@ -44,6 +44,9 @@ jobs:
       - name: Lint (biome, strict)
         run: npm run lint
 
+      - name: Check i18n catalogs
+        run: npm run check:i18n
+
       # Also produces dist/, which tauri::generate_context! embeds at compile
       # time — must run before any cargo step.
       - name: Typecheck and build frontend

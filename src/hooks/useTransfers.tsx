@@ -1,5 +1,6 @@
 import { subscribeUploads } from "@lib/sse";
 import type { Transfer, TransferDirection } from "@lib/types";
+import i18next from "i18next";
 import {
   createContext,
   type ReactNode,
@@ -64,7 +65,7 @@ export function TransfersProvider({
         upsert(e.file, "in", { done: true, size: e.size, total: e.size, received: e.size });
         // USB pulls are PC-initiated — useUsbBrowser already toasts
         // "Saved to …", so skip the duplicate "Received" toast here.
-        if (!e.local) toast.success(`Received ${e.file}`);
+        if (!e.local) toast.success(i18next.t("transfers.received", { file: e.file }));
       },
     });
   }, [loopbackPort, upsert]);
