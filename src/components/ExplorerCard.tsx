@@ -190,17 +190,6 @@ export function ExplorerCard({ usb }: { usb: UsbBrowser }) {
           >
             Refresh
           </Button>
-          {/* Why: Pair is unnecessary once paired; refresh() -> checkPaired() re-detects unpaired devices and re-shows this button. */}
-          {!usb.paired && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              onClick={() => void usb.pair()}
-            >
-              Pair
-            </Button>
-          )}
         </div>
 
         <p className="mt-2 flex min-h-4 items-start gap-1.5 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
@@ -321,6 +310,17 @@ export function ExplorerCard({ usb }: { usb: UsbBrowser }) {
               "Pull to PC" to download them into the upload folder shown under Storage. Right-click
               an entry to save, copy its name, or delete it on the device. Files sent while inside
               an app land in its Documents.
+            </p>
+          </div>
+          // Why: checkPaired auto-runs on device attach (adoptDevices in src/hooks/useUsbBrowser.ts),
+          // leaving paired=false during the usbDeviceInfo await — without this guard an
+          // already-paired device would briefly flash this block at startup.
+        ) : usb.udid && !usb.checking ? (
+          <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center">
+            <p className="text-[13px]">Unlock the iPhone, press Pair, then tap "Trust" on it.</p>
+            <Button onClick={() => void usb.pair()}>Pair</Button>
+            <p className="text-xs text-muted-foreground">
+              Already trusted this PC in iTunes or the Apple Devices app? Press Refresh above.
             </p>
           </div>
         ) : null}

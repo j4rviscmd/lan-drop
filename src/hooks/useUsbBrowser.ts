@@ -89,6 +89,7 @@ export interface UsbBrowser {
   devices: UsbDeviceEntry[];
   udid: string | null;
   paired: boolean;
+  checking: boolean;
   scope: Scope;
   cwd: string[];
   navigate: (s: Scope, cw: string[]) => void;
@@ -141,6 +142,7 @@ export function useUsbBrowser(
   const [devices, setDevices] = useState<UsbDeviceEntry[]>([]);
   const [udid, setUdid] = useState<string | null>(null);
   const [paired, setPaired] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [scope, setScope] = useState<Scope>(null);
   const [cwd, setCwd] = useState<string[]>([]);
   // Apps that rejected house_arrest this session (iOS hides non-file-sharing apps).
@@ -227,6 +229,7 @@ export function useUsbBrowser(
   const checkPaired = useCallback(
     async (ud: string) => {
       setStatus("Checking pairing…");
+      setChecking(true);
       try {
         const info = await api.usbDeviceInfo(ud);
         setStatus(`Paired · ${info.name} · iOS ${info.version}`);
@@ -234,8 +237,10 @@ export function useUsbBrowser(
         // Startup default: open the saved folder instead of the app grid.
         await (startPath ? go(ud, startPath.scope, startPath.cwd, true) : go(ud, null));
       } catch {
-        setStatus('Not paired yet — press Pair, unlock the iPhone, then tap "Trust" on it.');
+        setStatus("Not paired yet.");
         setPaired(false);
+      } finally {
+        setChecking(false);
       }
     },
     [go, startPath],
@@ -589,6 +594,7 @@ export function useUsbBrowser(
     devices,
     udid,
     paired,
+    checking,
     scope,
     cwd,
     navigate,
