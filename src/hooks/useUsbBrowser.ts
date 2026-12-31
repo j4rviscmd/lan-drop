@@ -165,7 +165,7 @@ export interface UsbBrowser {
  * browse with the new udid before React commits the state update.
  */
 export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBrowser {
-  const { track, settle } = transfers;
+  const { track, settle, beginBatch, endBatch } = transfers;
   const [devices, setDevices] = useState<UsbDeviceEntry[]>([]);
   const [udid, setUdid] = useState<string | null>(null);
   const [paired, setPaired] = useState(false);
@@ -413,6 +413,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     async (
       req: { path: string; app: string | null; name: string },
       quiet = false,
+      batch?: number,
     ): Promise<boolean> => {
       if (!udid) return false;
       // Why: bulk pull passes quiet to suppress per-file toasts/notifications; one summary covers the batch (DESIGN.md, Transfers).
@@ -422,6 +423,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         file: req.name,
         direction: "in",
         retry: () => void pullPathRef.current(req),
+        batch,
       });
       try {
         const dest = await api.usbPull(udid, req.path, req.app, uploadDir);
@@ -457,7 +459,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
 
   /** Pull one basket item to the PC — single save and bulk pull share this. */
   const pullItem = useCallback(
-    (it: SelectedEntry, quiet = false): Promise<boolean> =>
+    (it: SelectedEntry, quiet = false, batch?: number): Promise<boolean> =>
       pullPath(
         {
           path: pathOf(it.scope, it.cwd, it.name),
@@ -465,6 +467,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
           name: it.name,
         },
         quiet,
+        batch,
       ),
     [pullPath],
   );
@@ -536,12 +539,20 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     if (!udid) return;
     const items = [...selected.values()];
     if (items.length === 0) return;
+    // Why: folder contents are only known once usb_pull walks them at pull time, so a selection containing folders passes totalBytes null and the taskbar falls back to item counts (DESIGN.md, Transfers).
+    const allFiles = items.every((it) => !it.is_dir);
+    const totalBytes = allFiles ? items.reduce((n, it) => n + it.size, 0) : null;
+    const batch = beginBatch({ totalBytes, totalItems: items.length });
     let ok = 0;
-    for (const it of items) {
-      if (await pullItem(it, true)) {
-        ok++;
-        removeSelected(selKey(it.scope, it.cwd, it.name));
+    try {
+      for (const it of items) {
+        if (await pullItem(it, true, batch)) {
+          ok++;
+          removeSelected(selKey(it.scope, it.cwd, it.name));
+        }
       }
+    } finally {
+      endBatch();
     }
     const params = { ok, total: items.length, dest: uploadDir };
     const msg = i18next.t("usb.pulledCount", params);
@@ -549,7 +560,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     if (ok === items.length) toast.success(msg);
     else toast.error(msg);
     void notifyIfUnfocused(msg);
-  }, [udid, selected, pullItem, removeSelected, uploadDir]);
+  }, [udid, selected, pullItem, removeSelected, uploadDir, beginBatch, endBatch]);
 
   /** Native-confirm, delete on the device, then reload the listing. */
   const deleteEntry = useCallback(

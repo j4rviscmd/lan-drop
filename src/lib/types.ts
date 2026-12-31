@@ -72,4 +72,5 @@ export interface Transfer {
   size: number;
   error?: string;
   retry?: () => void;
+  batch?: number;
 }
