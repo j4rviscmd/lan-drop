@@ -182,7 +182,7 @@ export function ExplorerCard({
       <CardContent className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-2">
           <Select value={usb.udid ?? undefined} onValueChange={usb.selectDevice}>
-            <SelectTrigger size="sm" className="min-w-0 flex-1">
+            <SelectTrigger size="sm" className="min-w-0 flex-1" disabled={usb.devices.length === 0}>
               <SelectValue placeholder={t("explorer.devicePlaceholder")} />
             </SelectTrigger>
             <SelectContent>
@@ -197,6 +197,7 @@ export function ExplorerCard({
             variant="outline"
             size="sm"
             className="shrink-0"
+            disabled={usb.connecting}
             onClick={() => void usb.refresh()}
           >
             {t("explorer.refresh")}
@@ -331,7 +332,9 @@ export function ExplorerCard({
         ) : usb.udid && !usb.checking ? (
           <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center">
             <p className="text-[13px]">{t("explorer.unlockPair")}</p>
-            <Button onClick={() => void usb.pair()}>{t("explorer.pair")}</Button>
+            <Button disabled={usb.connecting} onClick={() => void usb.pair()}>
+              {t("explorer.pair")}
+            </Button>
             <p className="text-xs text-muted-foreground">{t("explorer.alreadyTrusted")}</p>
           </div>
         ) : null}
