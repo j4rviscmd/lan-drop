@@ -1,13 +1,6 @@
+import type { TransfersApi } from "@hooks/useTransfers";
 import { api } from "@lib/api";
-import type {
-  Scope,
-  SelectedEntry,
-  StartPath,
-  TransferDirection,
-  UsbApp,
-  UsbDeviceEntry,
-  UsbEntry,
-} from "@lib/types";
+import type { Scope, SelectedEntry, StartPath, UsbApp, UsbDeviceEntry, UsbEntry } from "@lib/types";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18next from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -170,10 +163,8 @@ export interface UsbBrowser {
  * `ud` is passed explicitly through every action so a device switch can
  * browse with the new udid before React commits the state update.
  */
-export function useUsbBrowser(
-  uploadDir: string,
-  track: (file: string, direction: TransferDirection) => void,
-): UsbBrowser {
+export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBrowser {
+  const { track, settle } = transfers;
   const [devices, setDevices] = useState<UsbDeviceEntry[]>([]);
   const [udid, setUdid] = useState<string | null>(null);
   const [paired, setPaired] = useState(false);
@@ -417,30 +408,49 @@ export function useUsbBrowser(
 
   const fullPath = useCallback((name: string) => pathOf(scope, cwd, name), [scope, cwd]);
 
-  /** Pull one basket item to the PC — single save and bulk pull share this. */
-  const pullItem = useCallback(
-    async (it: SelectedEntry): Promise<boolean> => {
+  const pullPath = useCallback(
+    async (req: { path: string; app: string | null; name: string }): Promise<boolean> => {
       if (!udid) return false;
-      setStatus({ key: "usb.pulling", params: { name: it.name } });
-      track(it.name, "in");
+      setStatus({ key: "usb.pulling", params: { name: req.name } });
+      track({
+        path: req.path,
+        file: req.name,
+        direction: "in",
+        retry: () => void pullPathRef.current(req),
+      });
       try {
-        const dest = await api.usbPull(
-          udid,
-          pathOf(it.scope, it.cwd, it.name),
-          it.scope.type === "app" ? it.scope.id : null,
-          uploadDir,
-        );
+        const dest = await api.usbPull(udid, req.path, req.app, uploadDir);
+        settle(req.path, "done");
         setStatus({ key: "usb.savedTo", params: { dest } });
         toast.success(i18next.t("usb.savedTo", { dest }));
         return true;
       } catch (e) {
         const error = String(e);
+        settle(req.path, "failed", error);
         setStatus({ key: "usb.pullFailed", params: { error } });
         toast.error(i18next.t("usb.pullFailed", { error }));
         return false;
       }
     },
-    [udid, uploadDir, track],
+    [udid, uploadDir, track, settle],
+  );
+  // Note: retry closures live in transfer state (src/lib/transfers.ts) and must not
+  // capture a stale pullPath/pushTo; the ref always points at the latest callback
+  // (same pattern for pushToRef below).
+  const pullPathRef = useRef(pullPath);
+  useEffect(() => {
+    pullPathRef.current = pullPath;
+  }, [pullPath]);
+
+  /** Pull one basket item to the PC — single save and bulk pull share this. */
+  const pullItem = useCallback(
+    (it: SelectedEntry): Promise<boolean> =>
+      pullPath({
+        path: pathOf(it.scope, it.cwd, it.name),
+        app: it.scope.type === "app" ? it.scope.id : null,
+        name: it.name,
+      }),
+    [pullPath],
   );
 
   const pull = useCallback(
@@ -584,16 +594,26 @@ export function useUsbBrowser(
     }
   }, [udid, selected, scope, cwd, navigate, removeSelected]);
 
-  const pushPath = useCallback(
-    async (src: string) => {
+  const pushTo = useCallback(
+    async (req: {
+      src: string;
+      afcDir: string;
+      app: string | null;
+      appName: string | null;
+    }): Promise<void> => {
       if (!udid) return;
-      setStatus({ key: "usb.sending", params: { src } });
-      track(src.split(/[\\/]/).pop() ?? src, "out");
+      setStatus({ key: "usb.sending", params: { src: req.src } });
+      track({
+        path: req.src,
+        file: req.src.split(/[\\/]/).pop() ?? req.src,
+        direction: "out",
+        retry: () => void pushToRef.current(req),
+      });
       try {
-        const inApp = scope?.type === "app";
-        await api.usbPush(udid, src, inApp ? "/Documents" : "/lan-drop", inApp ? scope.id : null);
-        const sent: UsbStatus = inApp
-          ? { key: "usb.sentIntoApp", params: { name: scope.name } }
+        await api.usbPush(udid, req.src, req.afcDir, req.app);
+        settle(req.src, "done");
+        const sent: UsbStatus = req.appName
+          ? { key: "usb.sentIntoApp", params: { name: req.appName } }
           : { key: "usb.sentMedia" };
         setStatus(sent);
         toast.success(statusText(sent));
@@ -607,11 +627,29 @@ export function useUsbBrowser(
         }
       } catch (e) {
         const error = String(e);
+        settle(req.src, "failed", error);
         setStatus({ key: "usb.pushFailed", params: { error } });
         toast.error(i18next.t("usb.pushFailed", { error }));
       }
     },
-    [udid, scope, cwd, browse, track],
+    [udid, scope, cwd, browse, track, settle],
+  );
+  const pushToRef = useRef(pushTo);
+  useEffect(() => {
+    pushToRef.current = pushTo;
+  }, [pushTo]);
+
+  const pushPath = useCallback(
+    (src: string): Promise<void> => {
+      const inApp = scope?.type === "app";
+      return pushTo({
+        src,
+        afcDir: inApp ? "/Documents" : "/lan-drop",
+        app: inApp ? scope.id : null,
+        appName: inApp ? scope.name : null,
+      });
+    },
+    [scope, pushTo],
   );
 
   const pickAndPush = useCallback(async () => {

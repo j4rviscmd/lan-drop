@@ -27,13 +27,14 @@ npm run tauri dev
 ### Lint and formatting
 
 - `npm run lint` — [Biome](https://biomejs.dev/) lint over the frontend (strict: warnings fail).
+- `npm test` — [Vitest](https://vitest.dev/) unit tests over the frontend (`src/lib/*.test.ts`).
 - `npm run check:i18n` — verifies the `src/i18n/` catalogs have identical key counts, matching `{{placeholder}}` variables, and no empty translations.
 - `npm run format` — Biome format; `cargo fmt` (in `src-tauri/`) covers the Rust side.
 - A pre-commit hook (`.githooks/pre-commit`, enabled automatically via the `prepare` script) runs the i18n check and both formatters, then stages the result before every commit.
 
 ### CI
 
-CI (`.github/workflows/ci.yml`) runs five parallel jobs: `frontend` (lint, i18n catalog check, build), `lint` (`cargo fmt --check` + `cargo clippy -D warnings`), `test` (`cargo test`), `gitleaks` (full-history secret scan), and `audit` (`npm audit` + `cargo audit`). `.github/workflows/pr-title.yml` separately validates PR titles as Conventional Commits (squash-merged titles become release-please changelog entries).
+CI (`.github/workflows/ci.yml`) runs five parallel jobs: `frontend` (lint, frontend unit tests, i18n catalog check, build), `lint` (`cargo fmt --check` + `cargo clippy -D warnings`), `test` (`cargo test`), `gitleaks` (full-history secret scan), and `audit` (`npm audit` + `cargo audit`). `.github/workflows/pr-title.yml` separately validates PR titles as Conventional Commits (squash-merged titles become release-please changelog entries).
 
 ## Releases
 
