@@ -4,6 +4,7 @@ import type { ServerInfo } from "@lib/types";
 import type { ToastPosition } from "react-toastify";
 
 import { ExplorerCard } from "./ExplorerCard";
+import { LanguageSwitch } from "./LanguageSwitch";
 import { SelectionCard } from "./SelectionCard";
 import { StorageCard } from "./StorageCard";
 import { TransfersCard } from "./TransfersCard";
@@ -32,10 +33,11 @@ export function Shell({
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-[640px] flex-col p-5 pb-8 min-[860px]:h-dvh min-[860px]:max-w-none min-[860px]:overflow-hidden min-[860px]:pb-4">
-      <header className="shrink-0">
+      <header className="flex shrink-0 items-center justify-between">
         <h1 className="m-0 text-[22px] font-semibold">
           lan<span className="text-primary">·</span>drop
         </h1>
+        <LanguageSwitch />
       </header>
       <div className="mt-4 grid flex-1 gap-3.5 min-[860px]:grid-cols-[400px_minmax(0,1fr)] min-[860px]:min-h-0">
         <div className="flex flex-col gap-3.5 min-[860px]:min-h-0 min-[860px]:overflow-y-auto">
