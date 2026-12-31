@@ -17,6 +17,10 @@ The PC's own files are never the app's domain — no browsing, serving, or manag
 
 Precedent: `usb::watch_devices` (`src-tauri/src/usb.rs`) polls usbmuxd every 3 s and emits the `usb-devices` event only when the device set changes; `useUsbBrowser` (`src/hooks/useUsbBrowser.ts`) subscribes via `api.onUsbDevices` and reacts to pushed sets without polling.
 
+## Manual verification
+
+Before asking the user to verify a change by hand, run the build yourself and confirm it succeeds: `npm run build` for frontend changes, `cargo build` in `src-tauri/` for Rust changes. Never hand over a change checked only by a typecheck or partial build.
+
 ## Releases (release-please)
 
 Automated by release-please (`release-please-config.json` + `.release-please-manifest.json`). The app version lives only in `src-tauri/tauri.conf.json`; `package.json` and `src-tauri/Cargo.toml` stay unmanaged so `Cargo.lock` never drifts against `--locked` CI. Version files, the manifest, tags, and GitHub Releases are all maintained by release-please — never bump versions or create tags/releases by hand (the manual `/release` skill is superseded in this repo).

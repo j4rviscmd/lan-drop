@@ -10,7 +10,7 @@ import type {
 } from "@lib/types";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 
 export type UsbView = "grid" | "list";
 
@@ -163,6 +163,12 @@ export function useUsbBrowser(
   // when the drop-time folder is still on screen (a mid-push navigation
   // must not be yanked back to it).
   const locRef = useRef<{ s: Scope; cw: string[] } | null>(null);
+  const knownUdids = useRef<Set<string>>(new Set());
+
+  const noteDevices = useCallback((devs: UsbDeviceEntry[]) => {
+    if (devs.some((d) => !knownUdids.current.has(d.udid))) toast.success("iPhone connected");
+    knownUdids.current = new Set(devs.map((d) => d.udid));
+  }, []);
 
   const browse = useCallback(async (ud: string, s: Scope, cw: string[], fallback = false) => {
     const g = ++gen.current;
@@ -245,6 +251,7 @@ export function useUsbBrowser(
    *  the shared tail of refresh() and the pushed-set handler. */
   const adoptDevices = useCallback(
     async (devs: UsbDeviceEntry[]) => {
+      noteDevices(devs);
       setDevices(devs);
       // A new or vanished device invalidates every ticked path.
       setSelected(new Map());
@@ -260,7 +267,7 @@ export function useUsbBrowser(
       setUdid(devs[0].udid);
       await checkPaired(devs[0].udid);
     },
-    [checkPaired],
+    [checkPaired, noteDevices],
   );
 
   const refresh = useCallback(async () => {
@@ -282,12 +289,13 @@ export function useUsbBrowser(
   const applyDevices = useCallback(
     async (devs: UsbDeviceEntry[]) => {
       if (udid && devs.some((d) => d.udid === udid)) {
+        noteDevices(devs);
         setDevices(devs);
         return;
       }
       await adoptDevices(devs);
     },
-    [udid, adoptDevices],
+    [udid, adoptDevices, noteDevices],
   );
 
   const pair = useCallback(async () => {
