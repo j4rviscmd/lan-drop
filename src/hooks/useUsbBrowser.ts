@@ -1,5 +1,6 @@
 import type { TransfersApi } from "@hooks/useTransfers";
 import { api } from "@lib/api";
+import { notifyIfUnfocused } from "@lib/notify";
 import type { Scope, SelectedEntry, StartPath, UsbApp, UsbDeviceEntry, UsbEntry } from "@lib/types";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18next from "i18next";
@@ -409,9 +410,13 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
   const fullPath = useCallback((name: string) => pathOf(scope, cwd, name), [scope, cwd]);
 
   const pullPath = useCallback(
-    async (req: { path: string; app: string | null; name: string }): Promise<boolean> => {
+    async (
+      req: { path: string; app: string | null; name: string },
+      quiet = false,
+    ): Promise<boolean> => {
       if (!udid) return false;
-      setStatus({ key: "usb.pulling", params: { name: req.name } });
+      // Why: bulk pull passes quiet to suppress per-file toasts/notifications; one summary covers the batch (DESIGN.md, Transfers).
+      if (!quiet) setStatus({ key: "usb.pulling", params: { name: req.name } });
       track({
         path: req.path,
         file: req.name,
@@ -421,14 +426,22 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
       try {
         const dest = await api.usbPull(udid, req.path, req.app, uploadDir);
         settle(req.path, "done");
-        setStatus({ key: "usb.savedTo", params: { dest } });
-        toast.success(i18next.t("usb.savedTo", { dest }));
+        if (!quiet) {
+          const msg = i18next.t("usb.savedTo", { dest });
+          setStatus({ key: "usb.savedTo", params: { dest } });
+          toast.success(msg);
+          void notifyIfUnfocused(msg);
+        }
         return true;
       } catch (e) {
         const error = String(e);
         settle(req.path, "failed", error);
-        setStatus({ key: "usb.pullFailed", params: { error } });
-        toast.error(i18next.t("usb.pullFailed", { error }));
+        if (!quiet) {
+          const msg = i18next.t("usb.pullFailed", { error });
+          setStatus({ key: "usb.pullFailed", params: { error } });
+          toast.error(msg);
+          void notifyIfUnfocused(msg);
+        }
         return false;
       }
     },
@@ -444,12 +457,15 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
 
   /** Pull one basket item to the PC — single save and bulk pull share this. */
   const pullItem = useCallback(
-    (it: SelectedEntry): Promise<boolean> =>
-      pullPath({
-        path: pathOf(it.scope, it.cwd, it.name),
-        app: it.scope.type === "app" ? it.scope.id : null,
-        name: it.name,
-      }),
+    (it: SelectedEntry, quiet = false): Promise<boolean> =>
+      pullPath(
+        {
+          path: pathOf(it.scope, it.cwd, it.name),
+          app: it.scope.type === "app" ? it.scope.id : null,
+          name: it.name,
+        },
+        quiet,
+      ),
     [pullPath],
   );
 
@@ -522,15 +538,17 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     if (items.length === 0) return;
     let ok = 0;
     for (const it of items) {
-      if (await pullItem(it)) {
+      if (await pullItem(it, true)) {
         ok++;
         removeSelected(selKey(it.scope, it.cwd, it.name));
       }
     }
-    setStatus({
-      key: "usb.pulledCount",
-      params: { ok, total: items.length, dest: uploadDir },
-    });
+    const params = { ok, total: items.length, dest: uploadDir };
+    const msg = i18next.t("usb.pulledCount", params);
+    setStatus({ key: "usb.pulledCount", params });
+    if (ok === items.length) toast.success(msg);
+    else toast.error(msg);
+    void notifyIfUnfocused(msg);
   }, [udid, selected, pullItem, removeSelected, uploadDir]);
 
   /** Native-confirm, delete on the device, then reload the listing. */
@@ -615,8 +633,10 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         const sent: UsbStatus = req.appName
           ? { key: "usb.sentIntoApp", params: { name: req.appName } }
           : { key: "usb.sentMedia" };
+        const msg = statusText(sent);
         setStatus(sent);
-        toast.success(statusText(sent));
+        toast.success(msg);
+        void notifyIfUnfocused(msg);
         // Why: the grid shows a stale listing otherwise — the pushed file
         // only reappeared after a reconnect (checkPaired re-lists). Refresh
         // only the drop-time folder, and only while it is still the
@@ -628,8 +648,10 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
       } catch (e) {
         const error = String(e);
         settle(req.src, "failed", error);
+        const msg = i18next.t("usb.pushFailed", { error });
         setStatus({ key: "usb.pushFailed", params: { error } });
-        toast.error(i18next.t("usb.pushFailed", { error }));
+        toast.error(msg);
+        void notifyIfUnfocused(msg);
       }
     },
     [udid, scope, cwd, browse, track, settle],

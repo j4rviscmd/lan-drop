@@ -8,7 +8,6 @@ import {
   type TransferMap,
 } from "@lib/transfers";
 import type { Transfer } from "@lib/types";
-import i18next from "i18next";
 import {
   createContext,
   type ReactNode,
@@ -18,7 +17,6 @@ import {
   useMemo,
   useState,
 } from "react";
-import { toast } from "react-toastify";
 
 export interface TransfersApi {
   transfers: Transfer[];
@@ -52,12 +50,8 @@ export function TransfersProvider({
   useEffect(() => {
     return subscribeUploads(loopbackPort, {
       progress: (e) => setMap((prev) => applyProgress(prev, e)),
-      done: (e) => {
-        setMap((prev) => applyDone(prev, e));
-        // USB pulls are PC-initiated — useUsbBrowser already toasts
-        // "Saved to …", so skip the duplicate "Received" toast here.
-        if (!e.local) toast.success(i18next.t("transfers.received", { file: e.file }));
-      },
+      // Why: USB pull/push outcomes are toasted and notified by useUsbBrowser — adding a toast here would double-report them (DESIGN.md, Transfers).
+      done: (e) => setMap((prev) => applyDone(prev, e)),
     });
   }, [loopbackPort]);
 

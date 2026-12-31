@@ -29,7 +29,6 @@ export const en = {
     title: "Transfers",
     empty: "No transfers yet",
     fileProgress: "{{file}} progress",
-    received: "Received {{file}}",
     failed: "Failed",
     retry: "Retry",
     retryFile: "Retry {{file}}",

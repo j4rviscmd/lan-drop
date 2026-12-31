@@ -56,6 +56,7 @@ fn set_upload_dir(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // Debug-only registration of the MCP bridge (see the desktop
             // target dep in Cargo.toml): lets AI tools drive and inspect the
