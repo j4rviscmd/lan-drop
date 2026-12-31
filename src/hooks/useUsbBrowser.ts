@@ -97,6 +97,7 @@ export interface UsbBrowser {
   view: UsbView;
   status: string;
   loading: boolean;
+  connecting: boolean;
   apps: UsbApp[] | null;
   entries: UsbEntry[] | null;
   /** Cross-folder ticked basket — key = selKey(scope, cwd, name). */
@@ -149,6 +150,7 @@ export function useUsbBrowser(
   const [startPath, setStartPath] = useState<StartPath | null>(readStartPath);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   /** apps = the initial scope tile grid; entries = a browsed directory. */
   const [apps, setApps] = useState<UsbApp[] | null>(null);
   const [entries, setEntries] = useState<UsbEntry[] | null>(null);
@@ -232,6 +234,10 @@ export function useUsbBrowser(
 
   const checkPaired = useCallback(
     async (ud: string) => {
+      // Why: the lockdown session (usb_device_info, src-tauri/src/usb.rs)
+      // opens inside this callback, so `connecting` must stay true across
+      // refresh → adoptDevices → here for refresh's early-return guard to hold.
+      setConnecting(true);
       setStatus("Checking pairing…");
       try {
         const info = await api.usbDeviceInfo(ud);
@@ -242,6 +248,8 @@ export function useUsbBrowser(
       } catch {
         setStatus('Not paired yet — press Pair, unlock the iPhone, then tap "Trust" on it.');
         setPaired(false);
+      } finally {
+        setConnecting(false);
       }
     },
     [go, startPath],
@@ -271,16 +279,25 @@ export function useUsbBrowser(
   );
 
   const refresh = useCallback(async () => {
+    // Why: each run ends in a lockdown session (adoptDevices → checkPaired →
+    // usb_device_info, src-tauri/src/usb.rs); the early-return prevents a
+    // second concurrent session from being opened against the same device.
+    // Note: the usbmuxd watch path (applyDevices) deliberately ignores this
+    // flag — it is the recovery route after a stuck connection; accepted
+    // limitation: a device that accepts the connection but never replies
+    // leaves `connecting` true until replug.
+    if (connecting) return;
+    setConnecting(true);
     setStatus("Looking for devices…");
-    let devs: UsbDeviceEntry[];
     try {
-      devs = await api.usbDevices();
+      const devs = await api.usbDevices();
+      await adoptDevices(devs);
     } catch (e) {
       setStatus(String(e));
-      return;
+    } finally {
+      setConnecting(false);
     }
-    await adoptDevices(devs);
-  }, [adoptDevices]);
+  }, [adoptDevices, connecting]);
 
   /** React to a backend-pushed device set (usbmuxd watch). Keeps an intact
    *  selection silent — no status churn, no navigation reset; the full
@@ -300,6 +317,10 @@ export function useUsbBrowser(
 
   const pair = useCallback(async () => {
     if (!udid) return;
+    // Why: usb_pair blocks until the user taps Trust on the device
+    // (src-tauri/src/usb.rs); keep the flag up across that whole wait so a
+    // concurrent refresh cannot open a second lockdown session mid-pairing.
+    setConnecting(true);
     setStatus("Pairing… unlock the iPhone and tap \u201cTrust\u201d when it asks.");
     try {
       await api.usbPair(udid);
@@ -307,6 +328,8 @@ export function useUsbBrowser(
       await checkPaired(udid);
     } catch (e) {
       setStatus(`Pairing failed: ${e}`);
+    } finally {
+      setConnecting(false);
     }
   }, [udid, checkPaired]);
 
@@ -605,6 +628,7 @@ export function useUsbBrowser(
     view,
     status,
     loading,
+    connecting,
     apps,
     entries,
     selected,

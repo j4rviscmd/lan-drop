@@ -195,6 +195,7 @@ export function ExplorerCard({
             variant="outline"
             size="sm"
             className="shrink-0"
+            disabled={usb.connecting}
             onClick={() => void usb.refresh()}
           >
             Refresh
@@ -205,6 +206,7 @@ export function ExplorerCard({
               variant="outline"
               size="sm"
               className="shrink-0"
+              disabled={usb.connecting}
               onClick={() => void usb.pair()}
             >
               Pair
