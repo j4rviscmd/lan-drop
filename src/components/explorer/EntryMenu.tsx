@@ -12,7 +12,7 @@ interface EntryMenuProps {
   entry: UsbEntry;
   onOpen: (entry: UsbEntry) => void;
   onPull: (entry: UsbEntry) => void;
-  onDelete: (entry: UsbEntry) => void;
+  onDelete?: (entry: UsbEntry) => void;
   children: React.ReactNode;
 }
 
@@ -42,9 +42,11 @@ export function EntryMenu({ entry, onOpen, onPull, onDelete, children }: EntryMe
         <ContextMenuItem onSelect={() => void copyName()}>
           {entry.is_dir ? t("entry.copyFolderName") : t("entry.copyFileName")}
         </ContextMenuItem>
-        <ContextMenuItem variant="destructive" onSelect={() => onDelete(entry)}>
-          {entry.is_dir ? t("entry.deleteFolder") : t("entry.deleteFromDevice")}
-        </ContextMenuItem>
+        {onDelete ? (
+          <ContextMenuItem variant="destructive" onSelect={() => onDelete(entry)}>
+            {entry.is_dir ? t("entry.deleteFolder") : t("entry.deleteFromDevice")}
+          </ContextMenuItem>
+        ) : null}
       </ContextMenuContent>
     </ContextMenu>
   );

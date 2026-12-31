@@ -7,7 +7,7 @@ import { Thumb } from "./Thumb";
 
 interface ScopeTileProps {
   name: string;
-  kind: "app" | "media";
+  kind: "app" | "media" | "library";
   udid: string;
   noAccess: boolean;
   rootRef: React.RefObject<Element | null>;

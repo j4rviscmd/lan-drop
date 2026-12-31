@@ -50,8 +50,22 @@ export function SettingsDialog({
     const base =
       sp.scope.type === "app"
         ? t("explorer.appDocuments", { name: sp.scope.name })
-        : t("common.mediaPartition");
-    return sp.cwd.length ? `${base} / ${sp.cwd.join(" / ")}` : base;
+        : sp.scope.type === "library"
+          ? t("library.title")
+          : t("common.mediaPartition");
+    const segs =
+      sp.scope.type === "library"
+        ? sp.cwd.map((seg) =>
+            seg === "songs"
+              ? t("library.songs")
+              : seg === "videos"
+                ? t("library.videos")
+                : seg === "playlists"
+                  ? t("library.playlists")
+                  : seg,
+          )
+        : sp.cwd;
+    return segs.length ? `${base} / ${segs.join(" / ")}` : base;
   }
 
   return (

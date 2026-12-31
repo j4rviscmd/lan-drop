@@ -1,7 +1,16 @@
 import type { TransfersApi } from "@hooks/useTransfers";
 import { api } from "@lib/api";
 import { notifyIfUnfocused } from "@lib/notify";
-import type { Scope, SelectedEntry, StartPath, UsbApp, UsbDeviceEntry, UsbEntry } from "@lib/types";
+import type {
+  MediaItem,
+  MediaLibrary,
+  Scope,
+  SelectedEntry,
+  StartPath,
+  UsbApp,
+  UsbDeviceEntry,
+  UsbEntry,
+} from "@lib/types";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18next from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -54,6 +63,7 @@ const START_PATH_KEY = "usb-start-path";
 // as "unset" instead of breaking the launch navigation.
 function parseScope(raw: unknown): Exclude<Scope, null> | null {
   if (typeof raw !== "object" || raw === null || !("type" in raw)) return null;
+  if (raw.type === "library") return { type: "library" };
   if (raw.type === "media") return { type: "media" };
   if (
     raw.type === "app" &&
@@ -89,9 +99,54 @@ function rel(s: Scope, cw: string[]): string {
   return `/${cw.join("/")}`;
 }
 
-/** Stable identity of a place on the device: "media" or "app:<bundle id>". */
+/** Stable identity of a place on the device: "media", "library" or "app:<bundle id>". */
 function scopeKeyOf(s: Scope): string {
-  return s?.type === "app" ? `app:${s.id}` : "media";
+  if (s?.type === "app") return `app:${s.id}`;
+  if (s?.type === "library") return "library";
+  return "media";
+}
+
+// Why: read-only virtual projection of the device MediaLibrary DB; display names
+// double as basket keys, so duplicate Artist - Title names get a numeric
+// suffix.
+function libraryEntries(lib: MediaLibrary, cwd: string[]): UsbEntry[] {
+  const byPid = new Map(lib.items.map((m) => [m.pid, m]));
+  const unique = (items: MediaItem[]): UsbEntry[] => {
+    const used = new Map<string, number>();
+    return items.map((m) => {
+      const ext = m.path.includes(".") ? (m.path.split(".").pop() ?? "").toLowerCase() : "";
+      const base = m.artist ? `${m.artist} - ${m.title}` : m.title;
+      const full = ext ? `${base}.${ext}` : base;
+      const n = (used.get(full) ?? 0) + 1;
+      used.set(full, n);
+      return {
+        name: n === 1 ? full : `${full} (${n})`,
+        is_dir: false,
+        size: m.size,
+        device_path: m.path,
+      };
+    });
+  };
+  if (cwd.length === 0) {
+    return [
+      { name: "songs", is_dir: true, size: 0 },
+      { name: "videos", is_dir: true, size: 0 },
+      { name: "playlists", is_dir: true, size: 0 },
+    ];
+  }
+  if (cwd[0] === "songs") return unique(lib.items.filter((m) => m.kind === "song"));
+  if (cwd[0] === "videos") return unique(lib.items.filter((m) => m.kind === "video"));
+  if (cwd[0] === "playlists") {
+    if (cwd.length === 1) {
+      return lib.playlists.map((p) => ({ name: p.name, is_dir: true, size: 0 }));
+    }
+    const p = lib.playlists.find((pl) => pl.name === cwd[1]);
+    if (!p) return [];
+    return unique(
+      p.item_pids.map((pid) => byPid.get(pid)).filter((m): m is MediaItem => m !== undefined),
+    );
+  }
+  return [];
 }
 
 /** Basket key — unique per (scope, folder, name); the JSON form can't be
@@ -147,6 +202,7 @@ export interface UsbBrowser {
   openRoot: () => void;
   openApp: (app: UsbApp) => void;
   openMedia: () => void;
+  openLibrary: () => void;
   openEntry: (en: UsbEntry) => void;
   pushPath: (src: string) => Promise<void>;
   pickAndPush: () => Promise<void>;
@@ -214,6 +270,12 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         const list = await api.usbApps(ud);
         if (g !== gen.current) return;
         setApps(list);
+        return;
+      }
+      if (s.type === "library") {
+        const lib = await api.mediaLibrary(ud);
+        if (g !== gen.current) return;
+        setEntries(libraryEntries(lib, cw));
         return;
       }
       const list = await api.usbList(ud, rel(s, cw), s.type === "app" ? s.id : null);
@@ -398,6 +460,11 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     void go(udid, { type: "media" });
   }, [udid, go]);
 
+  const openLibrary = useCallback(() => {
+    if (!udid) return;
+    void go(udid, { type: "library" });
+  }, [udid, go]);
+
   /** Navigate to an arbitrary (scope, cwd) — used by the breadcrumbs. */
   const navigate = useCallback(
     (s: Scope, cw: string[]) => {
@@ -411,7 +478,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
 
   const pullPath = useCallback(
     async (
-      req: { path: string; app: string | null; name: string },
+      req: { path: string; app: string | null; name: string; saveAs?: string | null },
       quiet = false,
       batch?: number,
     ): Promise<"ok" | "failed" | "cancelled"> => {
@@ -427,7 +494,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
         batch,
       });
       try {
-        const dest = await api.usbPull(udid, req.path, req.app, uploadDir);
+        const dest = await api.usbPull(udid, req.path, req.app, uploadDir, req.saveAs ?? null);
         settle(req.path, "done");
         if (!quiet) {
           const msg = i18next.t("usb.savedTo", { dest });
@@ -472,9 +539,10 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     (it: SelectedEntry, quiet = false, batch?: number): Promise<"ok" | "failed" | "cancelled"> =>
       pullPath(
         {
-          path: pathOf(it.scope, it.cwd, it.name),
+          path: it.device_path ?? pathOf(it.scope, it.cwd, it.name),
           app: it.scope.type === "app" ? it.scope.id : null,
           name: it.name,
+          saveAs: it.scope.type === "library" ? it.name : null,
         },
         quiet,
         batch,
@@ -485,8 +553,16 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
   const pull = useCallback(
     async (en: UsbEntry): Promise<boolean> => {
       if (!scope) return false;
+      if (scope.type === "library" && en.is_dir) return false;
       return (
-        (await pullItem({ scope, cwd, name: en.name, is_dir: en.is_dir, size: en.size })) === "ok"
+        (await pullItem({
+          scope,
+          cwd,
+          name: en.name,
+          is_dir: en.is_dir,
+          size: en.size,
+          device_path: en.device_path,
+        })) === "ok"
       );
     },
     [scope, cwd, pullItem],
@@ -504,11 +580,20 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
   const toggleSelect = useCallback(
     (en: UsbEntry) => {
       if (!scope) return;
+      if (scope.type === "library" && en.is_dir) return;
       const k = selKey(scope, cwd, en.name);
       setSelected((prev) => {
         const next = new Map(prev);
         if (next.has(k)) next.delete(k);
-        else next.set(k, { scope, cwd, name: en.name, is_dir: en.is_dir, size: en.size });
+        else
+          next.set(k, {
+            scope,
+            cwd,
+            name: en.name,
+            is_dir: en.is_dir,
+            size: en.size,
+            device_path: en.device_path,
+          });
         return next;
       });
     },
@@ -520,11 +605,20 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
   const toggleAll = useCallback(
     (list: UsbEntry[], on: boolean) => {
       if (!scope) return;
+      const targets = scope.type === "library" ? list.filter((en) => !en.is_dir) : list;
       setSelected((prev) => {
         const next = new Map(prev);
-        for (const en of list) {
+        for (const en of targets) {
           const k = selKey(scope, cwd, en.name);
-          if (on) next.set(k, { scope, cwd, name: en.name, is_dir: en.is_dir, size: en.size });
+          if (on)
+            next.set(k, {
+              scope,
+              cwd,
+              name: en.name,
+              is_dir: en.is_dir,
+              size: en.size,
+              device_path: en.device_path,
+            });
           else next.delete(k);
         }
         return next;
@@ -586,7 +680,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
   /** Native-confirm, delete on the device, then reload the listing. */
   const deleteEntry = useCallback(
     async (en: UsbEntry) => {
-      if (!udid) return;
+      if (!udid || scope?.type === "library") return;
       const msg = i18next.t(en.is_dir ? "usb.deleteConfirmFolder" : "usb.deleteConfirmFile", {
         name: en.name,
       });
@@ -611,7 +705,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
    *  device. Failures stay ticked; the current folder reloads on success. */
   const deleteSelected = useCallback(async () => {
     if (!udid) return;
-    const items = [...selected.values()];
+    const items = [...selected.values()].filter((i) => i.scope.type !== "library");
     if (items.length === 0) return;
     const n = items.length;
     const folders = items.some((i) => i.is_dir);
@@ -702,6 +796,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
 
   const pushPath = useCallback(
     (src: string): Promise<void> => {
+      if (scope?.type === "library") return Promise.resolve();
       const inApp = scope?.type === "app";
       return pushTo({
         src,
@@ -797,6 +892,7 @@ export function useUsbBrowser(uploadDir: string, transfers: TransfersApi): UsbBr
     openRoot,
     openApp,
     openMedia,
+    openLibrary,
     openEntry,
     pushPath,
     pickAndPush,

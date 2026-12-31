@@ -5,13 +5,13 @@ import { Badge } from "@ui/badge";
 import { Button } from "@ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@ui/card";
 import { Input } from "@ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/select";
 import { Skeleton } from "@ui/skeleton";
 import { ArrowDownToLine, Search, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ToastPosition } from "react-toastify";
 
+import { DeviceBar } from "./DeviceBar";
 import { Breadcrumbs } from "./explorer/Breadcrumbs";
 import { ScopeTile } from "./explorer/ScopeTile";
 import { SettingsDialog } from "./explorer/SettingsDialog";
@@ -58,19 +58,20 @@ export function ExplorerCard({
   // into usb_push — no file dialog. The Send button stays as the
   // keyboard/click alternative.
   const { pushPath } = usb;
+  const libraryScope = usb.scope?.type === "library";
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       const p = event.payload;
-      if (p.type === "enter" || p.type === "over") setDragActive(true);
+      if (p.type === "enter" || p.type === "over") setDragActive(!libraryScope);
       else setDragActive(false); // drop or leave
-      if (p.type === "drop") {
+      if (p.type === "drop" && !libraryScope) {
         for (const path of p.paths) void pushPath(path);
       }
     });
     return () => {
       void unlisten.then((f) => f());
     };
-  }, [pushPath]);
+  }, [pushPath, libraryScope]);
 
   // Why: every navigation updates scope or cwd in useUsbBrowser, so a query
   // typed for one folder never leaks into the next view — and the virtualized
@@ -95,13 +96,14 @@ export function ExplorerCard({
     () => usb.apps?.filter((a) => a.name.toLowerCase().includes(q)) ?? null,
     [usb.apps, q],
   );
-  // Selection covers files and folders alike (folders pull recursively).
-  const selectable = filteredEntries ?? [];
+  // Selection covers files and folders alike (folders pull recursively; library virtual folders are not selectable).
+  const selectable = libraryScope
+    ? (filteredEntries ?? []).filter((e) => !e.is_dir)
+    : (filteredEntries ?? []);
   const selectedCount = selectable.filter((e) => usb.selectedHere.has(e.name)).length;
   const allSelected = selectable.length > 0 && selectedCount === selectable.length;
 
   const entriesEmpty = filteredEntries?.length === 0;
-  const appsEmpty = filteredApps?.length === 0;
 
   let listing: React.ReactNode = null;
   if (usb.loading) {
@@ -115,37 +117,39 @@ export function ExplorerCard({
     );
   } else if (usb.scope === null) {
     if (usb.apps !== null) {
-      if (appsEmpty && q) {
-        listing = <EmptyNote>{t("explorer.noMatches")}</EmptyNote>;
-      } else if (appsEmpty) {
-        listing = <EmptyNote>{t("explorer.noApps")}</EmptyNote>;
-      } else {
-        listing = (
-          <div className={TILE_GRID}>
-            {filteredApps?.map((a) => (
-              <ScopeTile
-                key={a.bundle_id}
-                name={a.name}
-                kind="app"
-                udid={usb.udid ?? ""}
-                noAccess={usb.noAccess.has(a.bundle_id)}
-                rootRef={listRef}
-                onOpen={() => usb.openApp(a)}
-              />
-            ))}
-            {/* Why: apps are the initial view per design; the media
-                partition is the fallback/legacy target, so its tile goes last. */}
+      listing = (
+        <div className={TILE_GRID}>
+          <ScopeTile
+            name={t("library.title")}
+            kind="library"
+            udid={usb.udid ?? ""}
+            noAccess={false}
+            rootRef={listRef}
+            onOpen={usb.openLibrary}
+          />
+          {filteredApps?.map((a) => (
             <ScopeTile
-              name={t("common.mediaPartition")}
-              kind="media"
+              key={a.bundle_id}
+              name={a.name}
+              kind="app"
               udid={usb.udid ?? ""}
-              noAccess={false}
+              noAccess={usb.noAccess.has(a.bundle_id)}
               rootRef={listRef}
-              onOpen={usb.openMedia}
+              onOpen={() => usb.openApp(a)}
             />
-          </div>
-        );
-      }
+          ))}
+          {/* Why: apps are the initial view per design; the media
+              partition is the fallback/legacy target, so its tile goes last. */}
+          <ScopeTile
+            name={t("common.mediaPartition")}
+            kind="media"
+            udid={usb.udid ?? ""}
+            noAccess={false}
+            rootRef={listRef}
+            onOpen={usb.openMedia}
+          />
+        </div>
+      );
     }
   } else {
     if (entriesEmpty && q) {
@@ -166,7 +170,8 @@ export function ExplorerCard({
           onOpen={usb.openEntry}
           onToggle={usb.toggleSelect}
           onPull={usb.pull}
-          onDelete={usb.deleteEntry}
+          onDelete={usb.scope?.type === "library" ? undefined : usb.deleteEntry}
+          noFolderSelect={libraryScope}
         />
       );
     }
@@ -180,29 +185,7 @@ export function ExplorerCard({
         </CardTitle>
       </CardHeader>
       <CardContent className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-2">
-          <Select value={usb.udid ?? undefined} onValueChange={usb.selectDevice}>
-            <SelectTrigger size="sm" className="min-w-0 flex-1" disabled={usb.devices.length === 0}>
-              <SelectValue placeholder={t("explorer.devicePlaceholder")} />
-            </SelectTrigger>
-            <SelectContent>
-              {usb.devices.map((d) => (
-                <SelectItem key={d.udid} value={d.udid}>
-                  {d.udid} ({d.connection})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            disabled={usb.connecting}
-            onClick={() => void usb.refresh()}
-          >
-            {t("explorer.refresh")}
-          </Button>
-        </div>
+        <DeviceBar usb={usb} />
 
         <p className="mt-2 flex min-h-4 items-start gap-1.5 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
           {usb.paired && device ? (
@@ -273,7 +256,14 @@ export function ExplorerCard({
                 </div>
               ) : null}
               <div
-                className={cn("shrink-0 gap-2", usb.scope !== null ? "grid grid-cols-2" : "flex")}
+                className={cn(
+                  "shrink-0 gap-2",
+                  usb.scope !== null
+                    ? usb.scope.type === "library"
+                      ? "flex"
+                      : "grid grid-cols-2"
+                    : "flex",
+                )}
               >
                 {/* Why: gate on the whole basket, not this folder's count —
                     ticked items can live in other folders. */}
@@ -291,15 +281,17 @@ export function ExplorerCard({
                       : t("explorer.pull")}
                   </Button>
                 ) : null}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full"
-                  onClick={() => void usb.pickAndPush()}
-                >
-                  <Upload className="size-3.5 shrink-0" />
-                  {t("explorer.sendFile")}
-                </Button>
+                {usb.scope?.type !== "library" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => void usb.pickAndPush()}
+                  >
+                    <Upload className="size-3.5 shrink-0" />
+                    {t("explorer.sendFile")}
+                  </Button>
+                ) : null}
               </div>
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
