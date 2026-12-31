@@ -2,12 +2,15 @@ import { subscribeUploads } from "@lib/sse";
 import {
   applyDone,
   applyProgress,
+  type Batch,
   type StartArgs,
   settleTransfers,
   startTransfer,
   type TransferMap,
+  taskbarProgress,
 } from "@lib/transfers";
 import type { Transfer } from "@lib/types";
+import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
 import {
   createContext,
   type ReactNode,
@@ -15,14 +18,24 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+
+const TASKBAR_STATUS = {
+  normal: ProgressBarStatus.Normal,
+  indeterminate: ProgressBarStatus.Indeterminate,
+  error: ProgressBarStatus.Error,
+  none: ProgressBarStatus.None,
+} as const;
 
 export interface TransfersApi {
   transfers: Transfer[];
   /** Create an optimistic row (pull/push start before any SSE data). */
   track: (args: StartArgs) => void;
   settle: (root: string, status: "done" | "failed", error?: string) => void;
+  beginBatch: (b: Omit<Batch, "id">) => number;
+  endBatch: () => void;
 }
 
 const TransfersContext = createContext<TransfersApi | null>(null);
@@ -46,6 +59,15 @@ export function TransfersProvider({
     [],
   );
 
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const batchId = useRef(0);
+  const beginBatch = useCallback((b: Omit<Batch, "id">) => {
+    const id = ++batchId.current;
+    setBatch({ id, ...b });
+    return id;
+  }, []);
+  const endBatch = useCallback(() => setBatch(null), []);
+
   // SSE: transfer progress emitted by the Rust backend (USB pull/push).
   useEffect(() => {
     return subscribeUploads(loopbackPort, {
@@ -57,7 +79,20 @@ export function TransfersProvider({
 
   const transfers = useMemo(() => [...map.values()].reverse(), [map]);
 
-  const value = useMemo(() => ({ transfers, track, settle }), [transfers, track, settle]);
+  useEffect(() => {
+    const state = taskbarProgress(transfers, batch);
+    void getCurrentWindow()
+      .setProgressBar({
+        status: TASKBAR_STATUS[state.status],
+        progress: "progress" in state ? state.progress : undefined,
+      })
+      .catch(() => {});
+  }, [transfers, batch]);
+
+  const value = useMemo(
+    () => ({ transfers, track, settle, beginBatch, endBatch }),
+    [transfers, track, settle, beginBatch, endBatch],
+  );
 
   return <TransfersContext.Provider value={value}>{children}</TransfersContext.Provider>;
 }

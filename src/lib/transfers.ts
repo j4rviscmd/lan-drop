@@ -8,6 +8,7 @@ export interface StartArgs {
   file: string;
   direction: TransferDirection;
   retry?: () => void;
+  batch?: number;
 }
 
 export function startTransfer(map: TransferMap, args: StartArgs): TransferMap {
@@ -28,6 +29,7 @@ export function startTransfer(map: TransferMap, args: StartArgs): TransferMap {
     total: 0,
     size: 0,
     retry: args.retry,
+    batch: args.batch,
   });
   return next;
 }
@@ -36,8 +38,9 @@ type TransferEvent = UploadProgress | UploadDone;
 
 function rowOf(map: TransferMap, e: TransferEvent): Transfer {
   const cur = map.get(e.path);
+  // Why: SSE events carry only path/root, never a batch id — rows inherit their batch from the root row tracked with beginBatch (DESIGN.md, Transfers).
   // Why: a path pulled on its own earlier may now sit in a folder transfer; settle follows root.
-  if (cur) return { ...cur, root: e.root, direction: e.dir };
+  if (cur) return { ...cur, root: e.root, direction: e.dir, batch: map.get(e.root)?.batch };
   return {
     path: e.path,
     file: e.file,
@@ -47,6 +50,7 @@ function rowOf(map: TransferMap, e: TransferEvent): Transfer {
     received: 0,
     total: 0,
     size: 0,
+    batch: map.get(e.root)?.batch,
   };
 }
 
@@ -94,4 +98,49 @@ export function settleTransfers(
     next.set(path, { ...tr, status, error });
   }
   return next;
+}
+
+export interface Batch {
+  id: number;
+  totalBytes: number | null;
+  totalItems: number;
+}
+
+export type TaskbarState =
+  | { status: "normal"; progress: number }
+  | { status: "indeterminate" }
+  | { status: "error"; progress: number }
+  | { status: "none" };
+
+function percent(part: number, whole: number): number {
+  return Math.min(100, Math.round((part / whole) * 100));
+}
+
+export function taskbarProgress(transfers: Transfer[], batch: Batch | null): TaskbarState {
+  if (batch) {
+    const rows = transfers.filter((t) => t.batch === batch.id);
+    const done = rows.filter((t) => t.status === "done");
+    const active = rows.filter((t) => t.status === "active");
+    // Note: falsy check is intentional — totalBytes 0 (e.g. only empty files) also falls through to item counts (test: "uses item counts when a folder batch has zero total bytes").
+    if (batch.totalBytes) {
+      const doneBytes = done.reduce((n, t) => n + t.size, 0);
+      const liveBytes = active.reduce((n, t) => n + t.received, 0);
+      return { status: "normal", progress: percent(doneBytes + liveBytes, batch.totalBytes) };
+    }
+    const doneItems = done.filter((t) => t.path === t.root).length;
+    const total = active.reduce((n, t) => n + t.total, 0);
+    if (total === 0 && doneItems === 0) return { status: "indeterminate" };
+    const received = active.reduce((n, t) => n + t.received, 0);
+    const items = doneItems + (total > 0 ? received / total : 0);
+    return { status: "normal", progress: percent(items, batch.totalItems) };
+  }
+  const current = transfers.find((t) => t.status === "active" && t.total > 0);
+  if (current) return { status: "normal", progress: percent(current.received, current.total) };
+  if (transfers.some((t) => t.status === "active")) return { status: "indeterminate" };
+  const latest = transfers[0];
+  if (latest?.status === "failed") {
+    const progress = latest.total > 0 ? percent(latest.received, latest.total) : 0;
+    return { status: "error", progress };
+  }
+  return { status: "none" };
 }
