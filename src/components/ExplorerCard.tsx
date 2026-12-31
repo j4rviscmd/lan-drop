@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@ui/skeleton";
 import { ArrowDownToLine, Search, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ToastPosition } from "react-toastify";
 
 import { Breadcrumbs } from "./explorer/Breadcrumbs";
 import { ScopeTile } from "./explorer/ScopeTile";
@@ -22,7 +23,15 @@ function EmptyNote({ children }: { children: React.ReactNode }) {
   return <p className="py-6 text-center text-[13px] text-muted-foreground">{children}</p>;
 }
 
-export function ExplorerCard({ usb }: { usb: UsbBrowser }) {
+export function ExplorerCard({
+  usb,
+  toastPosition,
+  onToastPositionChange,
+}: {
+  usb: UsbBrowser;
+  toastPosition: ToastPosition;
+  onToastPositionChange: (position: ToastPosition) => void;
+}) {
   const [query, setQuery] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -226,6 +235,8 @@ export function ExplorerCard({ usb }: { usb: UsbBrowser }) {
                   canRegisterCurrent={usb.scope !== null}
                   onSave={usb.saveStartPath}
                   onClear={usb.clearStartPath}
+                  toastPosition={toastPosition}
+                  onToastPositionChange={onToastPositionChange}
                 />
               </div>
             </div>

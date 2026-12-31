@@ -3,7 +3,7 @@ import type { ServerInfo } from "@lib/types";
 import { Button } from "@ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@ui/card";
 import { FolderOpen } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 
 export function StorageCard({
   info,
