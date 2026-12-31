@@ -1,4 +1,4 @@
-import type { UsbBrowser } from "@hooks/useUsbBrowser";
+import { statusText, type UsbBrowser } from "@hooks/useUsbBrowser";
 import { cn } from "@lib/utils";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Badge } from "@ui/badge";
@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@ui/skeleton";
 import { ArrowDownToLine, Search, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ToastPosition } from "react-toastify";
 
 import { Breadcrumbs } from "./explorer/Breadcrumbs";
@@ -32,6 +33,7 @@ export function ExplorerCard({
   toastPosition: ToastPosition;
   onToastPositionChange: (position: ToastPosition) => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -114,9 +116,9 @@ export function ExplorerCard({
   } else if (usb.scope === null) {
     if (usb.apps !== null) {
       if (appsEmpty && q) {
-        listing = <EmptyNote>No matches</EmptyNote>;
+        listing = <EmptyNote>{t("explorer.noMatches")}</EmptyNote>;
       } else if (appsEmpty) {
-        listing = <EmptyNote>No user-installed apps</EmptyNote>;
+        listing = <EmptyNote>{t("explorer.noApps")}</EmptyNote>;
       } else {
         listing = (
           <div className={TILE_GRID}>
@@ -134,7 +136,7 @@ export function ExplorerCard({
             {/* Why: apps are the initial view per design; the media
                 partition is the fallback/legacy target, so its tile goes last. */}
             <ScopeTile
-              name="Media partition"
+              name={t("common.mediaPartition")}
               kind="media"
               udid={usb.udid ?? ""}
               noAccess={false}
@@ -147,9 +149,9 @@ export function ExplorerCard({
     }
   } else {
     if (entriesEmpty && q) {
-      listing = <EmptyNote>No matches</EmptyNote>;
+      listing = <EmptyNote>{t("explorer.noMatches")}</EmptyNote>;
     } else if (entriesEmpty) {
-      listing = <EmptyNote>Nothing here</EmptyNote>;
+      listing = <EmptyNote>{t("explorer.nothingHere")}</EmptyNote>;
     } else {
       listing = (
         <VirtualEntryList
@@ -174,14 +176,14 @@ export function ExplorerCard({
     <Card className="flex min-h-0 flex-col min-[860px]:flex-1">
       <CardHeader>
         <CardTitle className="text-[13px] tracking-[0.06em] text-muted-foreground uppercase">
-          iPhone via USB cable
+          {t("explorer.title")}
         </CardTitle>
       </CardHeader>
       <CardContent className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-2">
           <Select value={usb.udid ?? undefined} onValueChange={usb.selectDevice}>
             <SelectTrigger size="sm" className="min-w-0 flex-1">
-              <SelectValue placeholder="No device" />
+              <SelectValue placeholder={t("explorer.devicePlaceholder")} />
             </SelectTrigger>
             <SelectContent>
               {usb.devices.map((d) => (
@@ -197,7 +199,7 @@ export function ExplorerCard({
             className="shrink-0"
             onClick={() => void usb.refresh()}
           >
-            Refresh
+            {t("explorer.refresh")}
           </Button>
         </div>
 
@@ -210,7 +212,7 @@ export function ExplorerCard({
               {isNetwork ? "Wi-Fi" : "USB"}
             </Badge>
           ) : null}
-          {usb.status}
+          {usb.status ? statusText(usb.status) : null}
         </p>
 
         {usb.paired ? (
@@ -222,7 +224,7 @@ export function ExplorerCard({
           >
             {dragActive ? (
               <div className="absolute inset-x-0 top-1/2 z-10 mx-auto w-fit -translate-y-1/2 rounded-md bg-background/90 px-3 py-1.5 text-[13px] font-medium shadow-sm">
-                Drop files to send to the phone
+                {t("explorer.dropHint")}
               </div>
             ) : null}
 
@@ -256,11 +258,14 @@ export function ExplorerCard({
                           if (el) el.indeterminate = selectedCount > 0 && !allSelected;
                         }}
                         onChange={(e) => usb.toggleAll(selectable, e.target.checked)}
-                        aria-label="Select all"
+                        aria-label={t("explorer.selectAll")}
                         className="size-3.5 shrink-0 cursor-pointer accent-primary"
                       />
                       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                        {selectedCount}/{selectable.length} selected here
+                        {t("explorer.selectedHere", {
+                          selected: selectedCount,
+                          total: selectable.length,
+                        })}
                       </span>
                     </>
                   ) : null}
@@ -280,7 +285,9 @@ export function ExplorerCard({
                     onClick={() => void usb.pullSelected()}
                   >
                     <ArrowDownToLine className="size-3.5 shrink-0" />
-                    {usb.selected.size > 0 ? `Pull ${usb.selected.size} to PC` : "Pull to PC"}
+                    {usb.selected.size > 0
+                      ? t("explorer.pullCount", { n: usb.selected.size })
+                      : t("explorer.pull")}
                   </Button>
                 ) : null}
                 <Button
@@ -290,7 +297,7 @@ export function ExplorerCard({
                   onClick={() => void usb.pickAndPush()}
                 >
                   <Upload className="size-3.5 shrink-0" />
-                  Send a file to the phone
+                  {t("explorer.sendFile")}
                 </Button>
               </div>
               <div className="relative min-w-0 flex-1">
@@ -298,8 +305,8 @@ export function ExplorerCard({
                 <Input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter…"
-                  aria-label="Filter files and apps"
+                  placeholder={t("explorer.filterPlaceholder")}
+                  aria-label={t("explorer.filterAria")}
                   className="h-8 pl-8 text-[13px]"
                 />
               </div>
@@ -315,12 +322,7 @@ export function ExplorerCard({
             </div>
 
             <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
-              Initial view lists your installed apps — tap one to browse its files (the app must
-              allow file access). "Media partition" holds DCIM photos and recordings. Tick files or
-              folders — they gather in the "Selected" list at the left, across folders — then press
-              "Pull to PC" to download them into the upload folder shown under Storage. Right-click
-              an entry to save, copy its name, or delete it on the device. Files sent while inside
-              an app land in its Documents.
+              {t("explorer.help")}
             </p>
           </div>
           // Why: checkPaired auto-runs on device attach (adoptDevices in src/hooks/useUsbBrowser.ts),
@@ -328,11 +330,9 @@ export function ExplorerCard({
           // already-paired device would briefly flash this block at startup.
         ) : usb.udid && !usb.checking ? (
           <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center">
-            <p className="text-[13px]">Unlock the iPhone, press Pair, then tap "Trust" on it.</p>
-            <Button onClick={() => void usb.pair()}>Pair</Button>
-            <p className="text-xs text-muted-foreground">
-              Already trusted this PC in iTunes or the Apple Devices app? Press Refresh above.
-            </p>
+            <p className="text-[13px]">{t("explorer.unlockPair")}</p>
+            <Button onClick={() => void usb.pair()}>{t("explorer.pair")}</Button>
+            <p className="text-xs text-muted-foreground">{t("explorer.alreadyTrusted")}</p>
           </div>
         ) : null}
       </CardContent>

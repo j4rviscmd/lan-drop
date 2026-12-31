@@ -1,6 +1,7 @@
 import { cn } from "@lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/tooltip";
 import { ChevronRight } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { Thumb } from "./Thumb";
 
@@ -13,15 +14,14 @@ interface ScopeTileProps {
   onOpen: () => void;
 }
 
-const NO_ACCESS_MSG = "doesn't allow file access — iOS only exposes file-sharing apps.";
-
 /** Tile that switches the browse scope (an app container or the media partition). */
 export function ScopeTile({ name, kind, udid, noAccess, rootRef, onOpen }: ScopeTileProps) {
+  const { t } = useTranslation();
   const tile = (
     <button
       type="button"
       title={name}
-      aria-label={`${name}, folder`}
+      aria-label={t("explorer.folderAria", { name })}
       onClick={onOpen}
       className={cn(
         "relative flex flex-col gap-1.5 rounded-lg border bg-card p-2 text-left",
@@ -49,9 +49,7 @@ export function ScopeTile({ name, kind, udid, noAccess, rootRef, onOpen }: Scope
   return noAccess ? (
     <Tooltip>
       <TooltipTrigger asChild>{tile}</TooltipTrigger>
-      <TooltipContent>
-        {name} {NO_ACCESS_MSG}
-      </TooltipContent>
+      <TooltipContent>{t("explorer.noAccess", { name })}</TooltipContent>
     </Tooltip>
   ) : (
     tile

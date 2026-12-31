@@ -3,6 +3,7 @@ import type { UsbEntry } from "@lib/types";
 import { cn } from "@lib/utils";
 import { ChevronRight } from "lucide-react";
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
 
 import { EntryMenu } from "./EntryMenu";
 import { Thumb } from "./Thumb";
@@ -36,6 +37,7 @@ export const EntryRow = memo(function EntryRow({
   onPull,
   onDelete,
 }: EntryRowProps) {
+  const { t } = useTranslation();
   if (!entry.is_dir) {
     // Why a label: the whole row toggles the checkbox — one click target,
     // native keyboard support, no nested-interactive markup.
@@ -52,7 +54,7 @@ export const EntryRow = memo(function EntryRow({
             type="checkbox"
             checked={selected}
             onChange={() => onToggle(entry)}
-            aria-label={`Select ${entry.name} (${fmtSize(entry.size)})`}
+            aria-label={t("entry.selectFile", { name: entry.name, size: fmtSize(entry.size) })}
             className="size-4 shrink-0 cursor-pointer accent-primary"
           />
           <Thumb
@@ -85,13 +87,13 @@ export const EntryRow = memo(function EntryRow({
           type="checkbox"
           checked={selected}
           onChange={() => onToggle(entry)}
-          aria-label={`Select ${entry.name} (folder)`}
+          aria-label={t("entry.selectFolder", { name: entry.name })}
           className="size-4 shrink-0 cursor-pointer accent-primary"
         />
         <button
           type="button"
           title={entry.name}
-          aria-label={`${entry.name}, folder`}
+          aria-label={t("explorer.folderAria", { name: entry.name })}
           onClick={() => onOpen(entry)}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >

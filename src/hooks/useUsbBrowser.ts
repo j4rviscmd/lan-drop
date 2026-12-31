@@ -9,10 +9,44 @@ import type {
   UsbEntry,
 } from "@lib/types";
 import { confirm } from "@tauri-apps/plugin-dialog";
+import i18next from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 export type UsbView = "grid" | "list";
+
+// Why: status is stored as a translation key + params instead of a rendered string
+// so the explorer status bar re-renders live when the language changes (DESIGN.md, Localization).
+export type UsbStatus =
+  | { raw: string }
+  | { key: "usb.checkingPairing" }
+  | { key: "usb.pairedInfo"; params: { name: string; version: string } }
+  | { key: "usb.notPaired" }
+  | { key: "usb.noIphone" }
+  | { key: "usb.lookingForDevices" }
+  | { key: "usb.pairing" }
+  | { key: "usb.paired" }
+  | { key: "usb.pairingFailed"; params: { error: string } }
+  | { key: "usb.noSharedDocuments"; params: { name: string } }
+  | { key: "explorer.noAccess"; params: { name: string } }
+  | { key: "usb.startupUnavailable" }
+  | { key: "usb.cannotBrowse"; params: { error: string } }
+  | { key: "usb.pulling"; params: { name: string } }
+  | { key: "usb.savedTo"; params: { dest: string } }
+  | { key: "usb.pullFailed"; params: { error: string } }
+  | { key: "usb.pulledCount"; params: { ok: number; total: number; dest: string } }
+  | { key: "usb.deleteFailed"; params: { error: string } }
+  | { key: "usb.deleteFailedItem"; params: { name: string; error: string } }
+  | { key: "usb.sending"; params: { src: string } }
+  | { key: "usb.sentIntoApp"; params: { name: string } }
+  | { key: "usb.sentMedia" }
+  | { key: "usb.pushFailed"; params: { error: string } };
+
+export function statusText(s: UsbStatus): string {
+  if ("raw" in s) return s.raw;
+  if ("params" in s) return i18next.t(s.key, s.params);
+  return i18next.t(s.key);
+}
 
 /// Why: only 'list' is persisted — grid is the default view, and any other
 /// stored value (or none) falls back to it.
@@ -96,7 +130,7 @@ export interface UsbBrowser {
   pathFor: (name: string) => string;
   noAccess: ReadonlySet<string>;
   view: UsbView;
-  status: string;
+  status: UsbStatus | null;
   loading: boolean;
   apps: UsbApp[] | null;
   entries: UsbEntry[] | null;
@@ -129,8 +163,8 @@ export interface UsbBrowser {
 
 /**
  * The USB browser state machine — a port of the vanilla-JS flow in the old
- * src/main.js. Status strings, error regexes and the /Documents app-scope
- * prefix are behavioral contracts; change them only with device testing.
+ * src/main.js. Status copy (src/i18n/en.ts), error regexes and the /Documents
+ * app-scope prefix are behavioral contracts; change them only with device testing.
  *
  * `ud` is passed explicitly through every action so a device switch can
  * browse with the new udid before React commits the state update.
@@ -149,7 +183,7 @@ export function useUsbBrowser(
   const [noAccess, setNoAccess] = useState<ReadonlySet<string>>(() => new Set());
   const [view, setViewState] = useState<UsbView>(initialView);
   const [startPath, setStartPath] = useState<StartPath | null>(readStartPath);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<UsbStatus | null>(null);
   const [loading, setLoading] = useState(false);
   /** apps = the initial scope tile grid; entries = a browsed directory. */
   const [apps, setApps] = useState<UsbApp[] | null>(null);
@@ -168,7 +202,9 @@ export function useUsbBrowser(
   const knownUdids = useRef<Set<string>>(new Set());
 
   const noteDevices = useCallback((devs: UsbDeviceEntry[]) => {
-    if (devs.some((d) => !knownUdids.current.has(d.udid))) toast.success("iPhone connected");
+    if (devs.some((d) => !knownUdids.current.has(d.udid))) {
+      toast.success(i18next.t("usb.iphoneConnected"));
+    }
     knownUdids.current = new Set(devs.map((d) => d.udid));
   }, []);
 
@@ -194,7 +230,7 @@ export function useUsbBrowser(
       // Fresh installs may not have a Documents folder yet.
       if (s?.type === "app" && cw.length === 0 && /not found|no such/i.test(String(e))) {
         setEntries([]);
-        setStatus(`${s.name} has no shared Documents yet.`);
+        setStatus({ key: "usb.noSharedDocuments", params: { name: s.name } });
         return;
       }
       // iOS reports non-file-sharing apps to house_arrest as InstallationLookupFailed.
@@ -202,21 +238,21 @@ export function useUsbBrowser(
         setNoAccess((prev) => new Set(prev).add(s.id));
         setScope(null);
         setCwd([]);
-        setStatus(`${s.name} doesn't allow file access — iOS only exposes file-sharing apps.`);
+        setStatus({ key: "explorer.noAccess", params: { name: s.name } });
         await browse(ud, null, []);
         return;
       }
       // Saved startup folder is stale (folder/app gone): land on its
       // scope root, or the app grid when the scope root itself failed.
       if (fallback && s) {
-        setStatus("Saved startup folder is unavailable.");
+        setStatus({ key: "usb.startupUnavailable" });
         const next = cw.length > 0 ? s : null;
         setScope(next);
         setCwd([]);
         await browse(ud, next, []);
         return;
       }
-      setStatus(`Cannot browse: ${e}`);
+      setStatus({ key: "usb.cannotBrowse", params: { error: String(e) } });
     } finally {
       if (g === gen.current) setLoading(false);
     }
@@ -234,16 +270,19 @@ export function useUsbBrowser(
 
   const checkPaired = useCallback(
     async (ud: string) => {
-      setStatus("Checking pairing…");
+      setStatus({ key: "usb.checkingPairing" });
       setChecking(true);
       try {
         const info = await api.usbDeviceInfo(ud);
-        setStatus(`Paired · ${info.name} · iOS ${info.version}`);
+        setStatus({
+          key: "usb.pairedInfo",
+          params: { name: info.name, version: info.version },
+        });
         setPaired(true);
         // Startup default: open the saved folder instead of the app grid.
         await (startPath ? go(ud, startPath.scope, startPath.cwd, true) : go(ud, null));
       } catch {
-        setStatus("Not paired yet.");
+        setStatus({ key: "usb.notPaired" });
         setPaired(false);
       } finally {
         setChecking(false);
@@ -262,9 +301,7 @@ export function useUsbBrowser(
       setSelected(new Map());
       if (devs.length === 0) {
         // No "then Refresh" nudge: the backend watch picks devices up on its own.
-        setStatus(
-          "No iPhone found. Plug it in via USB (iTunes or the Apple Devices app must be installed).",
-        );
+        setStatus({ key: "usb.noIphone" });
         setUdid(null);
         setPaired(false);
         return;
@@ -276,12 +313,12 @@ export function useUsbBrowser(
   );
 
   const refresh = useCallback(async () => {
-    setStatus("Looking for devices…");
+    setStatus({ key: "usb.lookingForDevices" });
     let devs: UsbDeviceEntry[];
     try {
       devs = await api.usbDevices();
     } catch (e) {
-      setStatus(String(e));
+      setStatus({ raw: String(e) });
       return;
     }
     await adoptDevices(devs);
@@ -305,13 +342,13 @@ export function useUsbBrowser(
 
   const pair = useCallback(async () => {
     if (!udid) return;
-    setStatus("Pairing… unlock the iPhone and tap \u201cTrust\u201d when it asks.");
+    setStatus({ key: "usb.pairing" });
     try {
       await api.usbPair(udid);
-      setStatus("Paired.");
+      setStatus({ key: "usb.paired" });
       await checkPaired(udid);
     } catch (e) {
-      setStatus(`Pairing failed: ${e}`);
+      setStatus({ key: "usb.pairingFailed", params: { error: String(e) } });
     }
   }, [udid, checkPaired]);
 
@@ -334,7 +371,7 @@ export function useUsbBrowser(
     (app: UsbApp) => {
       if (!udid) return;
       if (noAccess.has(app.bundle_id)) {
-        setStatus(`${app.name} doesn't allow file access — iOS only exposes file-sharing apps.`);
+        setStatus({ key: "explorer.noAccess", params: { name: app.name } });
         return;
       }
       void go(udid, { type: "app", id: app.bundle_id, name: app.name });
@@ -362,7 +399,7 @@ export function useUsbBrowser(
   const pullItem = useCallback(
     async (it: SelectedEntry): Promise<boolean> => {
       if (!udid) return false;
-      setStatus(`Pulling ${it.name}…`);
+      setStatus({ key: "usb.pulling", params: { name: it.name } });
       track(it.name, "in");
       try {
         const dest = await api.usbPull(
@@ -371,12 +408,13 @@ export function useUsbBrowser(
           it.scope.type === "app" ? it.scope.id : null,
           uploadDir,
         );
-        setStatus(`Saved to ${dest}`);
-        toast.success(`Saved to ${dest}`);
+        setStatus({ key: "usb.savedTo", params: { dest } });
+        toast.success(i18next.t("usb.savedTo", { dest }));
         return true;
       } catch (e) {
-        setStatus(`Pull failed: ${e}`);
-        toast.error(`Pull failed: ${e}`);
+        const error = String(e);
+        setStatus({ key: "usb.pullFailed", params: { error } });
+        toast.error(i18next.t("usb.pullFailed", { error }));
         return false;
       }
     },
@@ -457,27 +495,31 @@ export function useUsbBrowser(
         removeSelected(selKey(it.scope, it.cwd, it.name));
       }
     }
-    setStatus(`Pulled ${ok}/${items.length} to ${uploadDir}.`);
+    setStatus({
+      key: "usb.pulledCount",
+      params: { ok, total: items.length, dest: uploadDir },
+    });
   }, [udid, selected, pullItem, removeSelected, uploadDir]);
 
   /** Native-confirm, delete on the device, then reload the listing. */
   const deleteEntry = useCallback(
     async (en: UsbEntry) => {
       if (!udid) return;
-      const msg = en.is_dir
-        ? `Delete "${en.name}" and everything inside it from the device?`
-        : `Delete "${en.name}" from the device?`;
-      if (!(await confirm(msg, { title: "Delete from device", kind: "warning" }))) return;
+      const msg = i18next.t(en.is_dir ? "usb.deleteConfirmFolder" : "usb.deleteConfirmFile", {
+        name: en.name,
+      });
+      if (!(await confirm(msg, { title: i18next.t("usb.deleteTitle"), kind: "warning" }))) return;
       try {
         await api.usbDelete(udid, fullPath(en.name), scope?.type === "app" ? scope.id : null);
-        toast.success(`Deleted ${en.name}.`);
+        toast.success(i18next.t("usb.deletedItem", { name: en.name }));
         // Drop the tick too — navigation no longer clears the basket.
         if (scope) removeSelected(selKey(scope, cwd, en.name));
         // Reload the current folder so the listing drops the deleted entry.
         navigate(scope, cwd);
       } catch (e) {
-        setStatus(`Delete failed: ${e}`);
-        toast.error(`Delete failed: ${e}`);
+        const error = String(e);
+        setStatus({ key: "usb.deleteFailed", params: { error } });
+        toast.error(i18next.t("usb.deleteFailed", { error }));
       }
     },
     [udid, scope, cwd, fullPath, navigate, removeSelected],
@@ -491,11 +533,11 @@ export function useUsbBrowser(
     if (items.length === 0) return;
     const n = items.length;
     const folders = items.some((i) => i.is_dir);
-    const msg =
-      `Delete ${n} selected item${n > 1 ? "s" : ""}` +
-      (folders ? " — folders delete everything inside them" : "") +
-      " from the device?";
-    if (!(await confirm(msg, { title: "Delete from device", kind: "warning" }))) return;
+    const keys = folders
+      ? ({ one: "usb.deleteSelectedOneFolders", many: "usb.deleteSelectedManyFolders" } as const)
+      : ({ one: "usb.deleteSelectedOne", many: "usb.deleteSelectedMany" } as const);
+    const msg = i18next.t(n === 1 ? keys.one : keys.many, { n });
+    if (!(await confirm(msg, { title: i18next.t("usb.deleteTitle"), kind: "warning" }))) return;
     let ok = 0;
     for (const it of items) {
       try {
@@ -507,12 +549,15 @@ export function useUsbBrowser(
         ok++;
         removeSelected(selKey(it.scope, it.cwd, it.name));
       } catch (e) {
-        setStatus(`Delete failed for ${it.name}: ${e}`);
-        toast.error(`Delete failed for ${it.name}`);
+        setStatus({
+          key: "usb.deleteFailedItem",
+          params: { name: it.name, error: String(e) },
+        });
+        toast.error(i18next.t("usb.deleteFailedItemToast", { name: it.name }));
       }
     }
     if (ok > 0) {
-      toast.success(`Deleted ${ok}/${n}.`);
+      toast.success(i18next.t("usb.deletedCount", { ok, total: n }));
       if (scope) navigate(scope, cwd);
     }
   }, [udid, selected, scope, cwd, navigate, removeSelected]);
@@ -520,16 +565,16 @@ export function useUsbBrowser(
   const pushPath = useCallback(
     async (src: string) => {
       if (!udid) return;
-      setStatus(`Sending ${src}…`);
+      setStatus({ key: "usb.sending", params: { src } });
       track(src.split(/[\\/]/).pop() ?? src, "out");
       try {
         const inApp = scope?.type === "app";
         await api.usbPush(udid, src, inApp ? "/Documents" : "/lan-drop", inApp ? scope.id : null);
-        const msg = inApp
-          ? `Sent into ${scope.name} (Documents).`
-          : 'Sent to the phone (media partition, folder "lan-drop").';
-        setStatus(msg);
-        toast.success(msg);
+        const sent: UsbStatus = inApp
+          ? { key: "usb.sentIntoApp", params: { name: scope.name } }
+          : { key: "usb.sentMedia" };
+        setStatus(sent);
+        toast.success(statusText(sent));
         // Why: the grid shows a stale listing otherwise — the pushed file
         // only reappeared after a reconnect (checkPaired re-lists). Refresh
         // only the drop-time folder, and only while it is still the
@@ -539,8 +584,9 @@ export function useUsbBrowser(
           await browse(udid, scope, cwd);
         }
       } catch (e) {
-        setStatus(`Push failed: ${e}`);
-        toast.error(`Push failed: ${e}`);
+        const error = String(e);
+        setStatus({ key: "usb.pushFailed", params: { error } });
+        toast.error(i18next.t("usb.pushFailed", { error }));
       }
     },
     [udid, scope, cwd, browse, track],
@@ -563,7 +609,7 @@ export function useUsbBrowser(
     const sp: StartPath = { scope, cwd };
     localStorage.setItem(START_PATH_KEY, JSON.stringify(sp));
     setStartPath(sp);
-    toast.success("Startup folder saved.");
+    toast.success(i18next.t("usb.startupSaved"));
   }, [scope, cwd]);
 
   const clearStartPath = useCallback(() => {

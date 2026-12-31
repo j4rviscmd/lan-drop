@@ -9,6 +9,7 @@ import {
   BreadcrumbSeparator,
 } from "@ui/breadcrumb";
 import { Fragment } from "react";
+import { useTranslation } from "react-i18next";
 
 interface BreadcrumbsProps {
   scope: Scope;
@@ -18,7 +19,8 @@ interface BreadcrumbsProps {
 
 /** iPhone / [scope] / …cwd segments. Links jump; the last segment is static. */
 export function Breadcrumbs({ scope, cwd, onNavigate }: BreadcrumbsProps) {
-  const scopeName = scope?.type === "app" ? scope.name : "Media";
+  const { t } = useTranslation();
+  const scopeName = scope?.type === "app" ? scope.name : t("common.media");
 
   return (
     <Breadcrumb className="min-w-0">

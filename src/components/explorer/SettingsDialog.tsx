@@ -12,22 +12,17 @@ import {
 } from "@ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/select";
 import { Settings2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { ToastPosition } from "react-toastify";
 
-/** Human-readable form of a saved launch location ("VLC · Documents / Movies"). */
-// Note: app scopes always display under "Documents" — VendDocuments roots the
-// AFC session at the app container with only /Documents readable (see rel()
-// in useUsbBrowser), so every app path is implicitly inside it.
-function formatStartPath(sp: StartPath | null): string {
-  if (!sp) return "App grid (not set)";
-  const base = sp.scope.type === "app" ? `${sp.scope.name} · Documents` : "Media partition";
-  return sp.cwd.length ? `${base} / ${sp.cwd.join(" / ")}` : base;
-}
-
-function positionLabel(p: ToastPosition): string {
-  const [vertical, horizontal] = p.split("-");
-  return `${vertical[0].toUpperCase()}${vertical.slice(1)} ${horizontal}`;
-}
+const TOAST_POSITION_KEYS = {
+  "top-left": "explorer.toastPositions.topLeft",
+  "top-center": "explorer.toastPositions.topCenter",
+  "top-right": "explorer.toastPositions.topRight",
+  "bottom-left": "explorer.toastPositions.bottomLeft",
+  "bottom-center": "explorer.toastPositions.bottomCenter",
+  "bottom-right": "explorer.toastPositions.bottomRight",
+} as const;
 
 export function SettingsDialog({
   startPath,
@@ -45,6 +40,20 @@ export function SettingsDialog({
   toastPosition: ToastPosition;
   onToastPositionChange: (position: ToastPosition) => void;
 }) {
+  const { t } = useTranslation();
+  /** Human-readable form of a saved launch location ("VLC · Documents / Movies"). */
+  // Note: app scopes always display under "Documents" — VendDocuments roots the
+  // AFC session at the app container with only /Documents readable (see rel()
+  // in useUsbBrowser), so every app path is implicitly inside it.
+  function formatStartPath(sp: StartPath | null): string {
+    if (!sp) return t("explorer.startupFolderUnset");
+    const base =
+      sp.scope.type === "app"
+        ? t("explorer.appDocuments", { name: sp.scope.name })
+        : t("common.mediaPartition");
+    return sp.cwd.length ? `${base} / ${sp.cwd.join(" / ")}` : base;
+  }
+
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -52,34 +61,31 @@ export function SettingsDialog({
           variant="outline"
           size="sm"
           className="size-8 shrink-0 p-0"
-          aria-label="Settings"
-          title="Settings"
+          aria-label={t("explorer.settings")}
+          title={t("explorer.settings")}
         >
           <Settings2 className="size-4" strokeWidth={1.7} />
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>How the explorer and notifications behave.</DialogDescription>
+          <DialogTitle>{t("explorer.settings")}</DialogTitle>
+          <DialogDescription>{t("explorer.settingsDescription")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium">Startup folder</span>
+          <span className="text-[13px] font-medium">{t("explorer.startupFolder")}</span>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            The explorer opens here right after pairing. Browse to a folder, then save it here;
-            leave unset to start on the app grid.
+            {t("explorer.startupFolderHint")}
           </p>
           <code className="rounded-md bg-muted px-2 py-1.5 text-xs [overflow-wrap:anywhere]">
             {formatStartPath(startPath)}
           </code>
           {!canRegisterCurrent ? (
-            <p className="text-xs text-muted-foreground">
-              Browse into an app or the media partition first to register it.
-            </p>
+            <p className="text-xs text-muted-foreground">{t("explorer.registerHint")}</p>
           ) : null}
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium">Toast position</span>
+          <span className="text-[13px] font-medium">{t("explorer.toastPosition")}</span>
           <Select
             value={toastPosition}
             onValueChange={(v) => onToastPositionChange(v as ToastPosition)}
@@ -90,7 +96,7 @@ export function SettingsDialog({
             <SelectContent>
               {TOAST_POSITIONS.map((p) => (
                 <SelectItem key={p} value={p}>
-                  {positionLabel(p)}
+                  {t(TOAST_POSITION_KEYS[p])}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -99,11 +105,11 @@ export function SettingsDialog({
         <DialogFooter>
           {startPath ? (
             <Button variant="outline" size="sm" onClick={onClear}>
-              Clear
+              {t("explorer.clear")}
             </Button>
           ) : null}
           <Button size="sm" disabled={!canRegisterCurrent} onClick={onSave}>
-            Use current folder
+            {t("explorer.useCurrentFolder")}
           </Button>
         </DialogFooter>
       </DialogContent>
