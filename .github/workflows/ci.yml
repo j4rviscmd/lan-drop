@@ -14,11 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
+  frontend:
     # Release-please PRs are version/CHANGELOG bumps only; GITHUB_TOKEN
     # already keeps them from triggering CI, but a manual branch update
     # (synchronize) would. github.head_ref is empty on push/dispatch, so
-    # those still run.
+    # those still run. The `lint`, `test` and `audit` jobs carry the same `if`.
     if: ${{ !startsWith(github.head_ref, 'release-please--') }}
     runs-on: windows-latest
     timeout-minutes: 30
@@ -30,31 +30,56 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Lint (biome, strict)
+      - name: Lint and format check (biome)
         run: npm run lint
 
       - name: Check i18n catalogs
         run: npm run check:i18n
 
-      # Also produces dist/, which tauri::generate_context! embeds at compile
-      # time — must run before any cargo step.
       - name: Typecheck and build frontend
         run: npm run build
+
+  lint:
+    # Note: cargo steps here and in `test` don't need dist/: plain cargo runs compile
+    # with the dev codegen path (devUrl is set, custom-protocol feature is off), so
+    # generate_context! never reads frontendDist. Verify by deleting dist/ + cargo check.
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Format check (rustfmt)
+        run: cargo fmt --all -- --check
+        working-directory: src-tauri
 
       - name: Clippy (deny warnings)
         run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: src-tauri
+
+  test:
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Test
         run: cargo test --locked
@@ -63,7 +88,7 @@ jobs:
   gitleaks:
     # Full-history secret scan (all commits, hence fetch-depth: 0).
     # Personal repo, so no GITLEAKS_LICENSE required. Runs in parallel
-    # with the Windows build job and fails the workflow on any finding.
+    # with the other jobs and fails the workflow on any finding.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -74,3 +99,29 @@ jobs:
       - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  audit:
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: npm audit
+        # Why: no `npm ci` first — npm audit resolves the dependency tree from
+        # package-lock.json alone, so an install step would only add run time
+        # (npm docs: docs.npmjs.com/cli/commands/npm-audit)
+        run: npm audit
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit
+        # shortcut: rsa 0.9.10 (RUSTSEC-2023-0071) has no compatible fix until idevice moves to rsa 0.10, drop --ignore when Renovate bumps idevice
+        run: cargo audit --ignore RUSTSEC-2023-0071
+        working-directory: src-tauri
