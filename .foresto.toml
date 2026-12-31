@@ -1,6 +1,14 @@
+# Why: `|| true` keeps a missing codebase-memory-mcp CLI from failing `foresto start` (same rationale as the matching [finish] command)
 [start]
-# commands = ["npm install"]
-# share = [".env", "node_modules"]
+commands = ["npm ci", "codebase-memory-mcp cli --quiet index_repository --repo-path . --mode fast || true"]
 
 [finish]
-commands = ["npm install"]
+commands = [
+  "npm install",
+  # Why: `|| true` keeps a missing codebase-memory-mcp CLI from failing `foresto finish`
+  "codebase-memory-mcp cli --quiet index_repository --repo-path . --mode fast || true",
+  # Why: the excalidraw MCP server (not this repo) scatters excalidraw.log into the
+  # session cwd and .worktrees/; `*.log` is already gitignored.
+  # Note: excalidraw-mcp hardcodes the log file name; remove once upstream lets the path be redirected.
+  "rm -f excalidraw.log .worktrees/excalidraw.log",
+]
